@@ -7,6 +7,12 @@ is audited the same way: a permanent upstream refusal (400/403/404/410) archives
 writes it to `apps/llm-hub/retired-models.yaml`, because a name nobody can call is a trap, not
 inventory (GUL-2009). Quota and 5xx never remove anything.
 
+A route is never removed while a consumer still names it, and the run says
+WHERE it is named (`path:line`), not just that it is used: a fallback map or a
+`*_LLM_MODEL` pin inside this repo counts exactly like a Hermes profile pin
+(GUL-2358). The placeholder `{"referenced by consumer config"}` that used to
+stand in place of that evidence is gone.
+
 `main` carries the `protect-main` ruleset, so the sync cannot push to it. When that push is
 rejected it leaves the commit on a dated branch with a PR open and exits 4 (awaiting the
 owner's merge) instead of dying half-way through the release (GUL-721).
@@ -45,6 +51,11 @@ OPENWEBUI_RELEASE = REPO / "apps" / "llm-hub" / "openwebui-helm-release.yaml"
 # previous entry, so a model can be explained or restored months later (GUL-2009).
 RETIRED_LEDGER = REPO / "apps" / "llm-hub" / "retired-models.yaml"
 RETIRED_DOCS = REPO / "docs" / "llm-hub-retired-models.md"
+
+# GUL-2358: where a route is still referenced, as `path:line`, lives in one
+# stdlib-only module so the sync and its tests read the same tree the same way.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hub_refs import render_blocked_removals, scan_hub_refs  # noqa: E402
 
 CACHE_DIR = Path.home() / ".cache" / "weekly-model-sync"
 BACKUP_DIR = CACHE_DIR / "backups"
@@ -1362,20 +1373,36 @@ def main() -> int:
     # ------------------------------------------------------------------
     # Brain-death safety: check consumer references before removals
     # ------------------------------------------------------------------
-    protected = scan_hermes_profiles() | scan_openwebui_defaults(openwebui_data)
+    hermes_pins = scan_hermes_profiles()
+    openwebui_pins = scan_openwebui_defaults(openwebui_data)
+    # GUL-2358: a route named by a fallback map or a `*_LLM_MODEL` pin inside this
+    # repo is a consumer too. Before this the sync only looked at the Hermes
+    # profiles and the Open WebUI default, so it happily removed a route that
+    # hindsight's mental-model refresh was pointed at - and LiteLLM then hopped
+    # through a fallback that no longer existed.
+    hub_refs = scan_hub_refs(str(REPO))
+    protected = hermes_pins | openwebui_pins | set(hub_refs)
     print(f"\n-- Consumer reference scan --")
     print(f"Protected model names: {len(protected)}")
+    print(f"In-repo hub references: {len(hub_refs)} route(s)")
 
     safe_removals: set[str] = set()
-    blocked_removals: dict[str, set[str]] = {}
+    blocked_removals: dict[str, list[str]] = {}
     if args.allow_removals:
         for m in litellm_removals:
             if m in protected:
-                blocked_removals[m] = {"referenced by consumer config"}
+                evidence = list(hub_refs.get(m, []))
+                if m in hermes_pins:
+                    evidence.append("Hermes profile config (~/.hermes/**/config.yaml)")
+                if m in openwebui_pins:
+                    evidence.append("Open WebUI DEFAULT_MODELS")
+                blocked_removals[m] = evidence
             else:
                 safe_removals.add(m)
         if blocked_removals:
-            print(f"Blocked removals (referenced): {', '.join(sorted(blocked_removals))}")
+            print("Blocked removals (still referenced):")
+            for line in render_blocked_removals(blocked_removals):
+                print(f"  {line}")
         if safe_removals:
             print(f"Safe removals: {', '.join(sorted(safe_removals))}")
     else:
@@ -1531,8 +1558,8 @@ Archived because the upstream refuses them (probe, not a flag):
 Consumer pins pointing at a route that left the hub (fix the consumer):
 {chr(10).join(f"- {m}" for m in pinned_to_dead) or "- none"}
 
-Blocked removals (still referenced):
-{chr(10).join(f"- {m}" for m in sorted(blocked_removals)) or "- none"}
+Blocked removals (still referenced, fix the consumer):
+{chr(10).join(render_blocked_removals(blocked_removals))}
 
 Open WebUI pins dropped (no route):
 {chr(10).join(f"- {m}" for m in sorted(stale_pins)) or "- none"}

@@ -533,13 +533,19 @@ fi
 # chosen in the router, not by the app. Since GUL-1446 (2026-11-13) both lanes
 # left `gpt-oss-120b-ollama`, and since the 2026-11-15 follow-up they are split:
 # reflect keeps `iceman-contributor-free-go`, the refresh sits on
-# `longcat-2.5-free-go` because a refresh asks for `json_schema` structured
+# `hungerg-free-go` because a refresh asks for `json_schema` structured
 # output and iceman answers 400 on it (owner ruling 2026-11-09 still holds: no
-# paid lane). What keeps that safe is not the model
+# paid lane). GUL-2358 moved the refresh off the free Go route that was
+# archived: the hub no longer serves it (apps/llm-hub/retired-models.yaml) and
+# its upstream answers "deprecated. Use longcat-2.5 instead", which bills the Go
+# allowance and takes 3.8-4.7 s - the wrong shape for a background refresh loop.
+# `hungerg-free-go` measured 2026-11-29 with the real refresh key at refresh
+# size: 5/5 x 200, schema-valid JSON, 0.76-1.5 s, billing_source: go
+# (GUL-2357). What keeps that safe is not the model
 # name but the chain behind it in apps/llm-hub: `iceman-contributor-free-go`
-# falls back to `longcat-2.5-free-go`, then back onto `gpt-oss-120b-ollama`, and
+# falls back to `hungerg-free-go`, then back onto `gpt-oss-120b-ollama`, and
 # that one still degrades to `gpt-oss-120b-freellmapi`, so a walled week ends in
-# the free pool instead of a failed call; `longcat-2.5-free-go` hops straight
+# the free pool instead of a failed call; `hungerg-free-go` hops straight
 # home to `gpt-oss-120b-ollama` and not through iceman, which cannot serve a
 # refresh anyway. This block asserts the two facts that
 # make that true - the pinned primary, and the chain entry with no paid hop in
@@ -563,7 +569,7 @@ for kv in \
   'HINDSIGHT_API_REFLECT_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
   'HINDSIGHT_API_REFLECT_LLM_MODEL: iceman-contributor-free-go' \
   'HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
-  'HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MODEL: longcat-2.5-free-go'
+  'HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MODEL: hungerg-free-go'
 do
   key=${kv%%: *}; want=${kv#*: }
   got=$(env_value "$API" "$key")
@@ -584,24 +590,27 @@ done
 # usage limit" on 2026-11-06 and again on 2026-11-12, and every refresh failed,
 # so on 2026-11-13 both lanes moved to the free OpenCode Go model
 # `iceman-contributor-free-go` (measured 5/5 x 200 with the tool call at reflect
-# size, 3.2-5.7 s) with `longcat-2.5-free-go` then `gpt-oss-120b-ollama` behind
-# it - asserted in apps/llm-hub/litellm-helm-release.yaml. Any `-ds` here is a
+# size, 3.2-5.7 s) with `hungerg-free-go` then `gpt-oss-120b-ollama` behind
+# it - asserted in apps/llm-hub/litellm-helm-release.yaml. The refresh pin moved
+# to `hungerg-free-go` in GUL-2358: measured 2026-11-29 with the real refresh
+# key, 5/5 x 200, schema-valid JSON, 0.76-1.5 s, billing_source: go. Any `-ds`
+# here is a
 # FAIL: that is the paid DeepSeek API, which the owner ruled out for these
 # calls. Any other `-ollama` or `-go` tag is a FAIL too: only the two free Go
 # routes above were probed, so an unmeasured one turns a wall into a hard
 # error again.
 REFRESH_MODEL_NOW=$(env_value "$API" HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MODEL)
 case "$REFRESH_MODEL_NOW" in
-  longcat-2.5-free-go)
-    ok "refresh model '$REFRESH_MODEL_NOW' is the measured free Go primary for structured output (GUL-1446)" ;;
+  hungerg-free-go)
+    ok "refresh model '$REFRESH_MODEL_NOW' is the measured free Go primary for structured output (GUL-2357: 5/5 x 200, schema-valid JSON, 0.76-1.5 s, billing_source: go)" ;;
   iceman-contributor-free-go)
-    bad "refresh model 'iceman-contributor-free-go' cannot serve a mental-model refresh - it answers 400 'does not support structured output' on the json_schema delta call (measured 2026-11-15); use longcat-2.5-free-go (GUL-1446)" ;;
+    bad "refresh model 'iceman-contributor-free-go' cannot serve a mental-model refresh - it answers 400 'does not support structured output' on the json_schema delta call (measured 2026-11-15); use hungerg-free-go (GUL-2357)" ;;
   *-ds)
     bad "refresh model '$REFRESH_MODEL_NOW' is the metered DeepSeek API - the owner ruled out a paid lane for the refresh on 2026-11-09; revert to gpt-oss-120b-ollama unless that ruling changes (GUL-1045)" ;;
   *-ollama|*-go)
-    bad "refresh model '$REFRESH_MODEL_NOW' is an unmeasured subscription route - only iceman-contributor-free-go carries the measured reflect chain (longcat-2.5-free-go, then gpt-oss-120b-ollama), so a wall here is a hard failure (GUL-1446)" ;;
+    bad "refresh model '$REFRESH_MODEL_NOW' is an unmeasured subscription route - the measured refresh route is hungerg-free-go (GUL-2357), and the reflect chain behind it is iceman-contributor-free-go then gpt-oss-120b-ollama, so a wall here is a hard failure" ;;
   *)
-    bad "refresh model '${REFRESH_MODEL_NOW:-unset}' is neither the measured free Go primary nor a route anyone probed - measure it at refresh size (tool call + 5 calls) and add it to the chain before changing this line (GUL-1446)" ;;
+    bad "refresh model '${REFRESH_MODEL_NOW:-unset}' is neither the measured free Go primary nor a route anyone probed - hungerg-free-go is the measured refresh route (GUL-2357); measure another at refresh size (tool call + 5 calls) and add it to the chain before changing this line" ;;
 esac
 
 # GUL-1045: the retry cap is part of the fix, not a detail. The 2026-11-06
