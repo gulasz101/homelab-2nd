@@ -227,12 +227,15 @@ case "$msg" in
 esac
 absent "$msg" "sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}" "the alert carries no token"
 
-# The expiry branch, end to end, with the mint date set back 11 months.
+# The expiry branch, end to end, with a mint date 11 months back. The library
+# reads the live UTC clock (it takes no `today` argument on this path and
+# ignores CLAUDE_TOKEN_TODAY), so the fixture is dated relative to that same
+# clock: 335 days on a 365-day token leaves 30, the last day of the warning
+# band. A fixed calendar date here went stale the moment the clock passed it
+# (it read expired:0 on 2026-11-30), so nothing below may name a real date.
 printf '5|%s\n' "$(sha "$STANDIN")" > "$FAKE_VAULT_FILE"
-printf 'minted=%s\n' "2025-11-30" > "$CLAUDE_TOKEN_MINT_FILE"
-export CLAUDE_TOKEN_TODAY="2026-10-31"
-# The library uses today's date; pin it for the check by exporting a fake `date`
-# is over-engineering, so assert on the branch rather than the number.
+printf 'minted=%s\n' "$("$PY" -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=335)).isoformat())')" \
+  > "$CLAUDE_TOKEN_MINT_FILE"
 state=$(claude_token_state)
 case "$state" in
   expiring:*) pass "a mint date 11 months old reports expiring ($state)" ;;
