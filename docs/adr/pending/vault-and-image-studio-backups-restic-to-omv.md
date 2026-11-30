@@ -54,6 +54,35 @@ Constraints that shaped it:
 - Verification is part of the release, not an afterthought: a manual `restic ls` plus a restore of
   one file back to disk and a `shasum` comparison against the source, recorded in the issue.
 
+### Amendment 2026-11-30 (GUL-2498): the third data class — the Paperclip board
+
+The dumps Paperclip writes itself, `~/.paperclip/instances/default/data/backups/paperclip-*.sql.gz`
+(~330 MB, one a day ~09:33, from the `paperclip-pg-dump` shim), were the only part of this host
+with no second copy. They join the same run, the same repository, the same daemon:
+
+- `restic backup --tag paperclip-db --host paperclip <newest dump>` after the rule files, plus an
+  explicit `forget --tag paperclip-db --keep-daily 7 --keep-weekly 4` so the policy is readable at
+  the point of use.
+- The backup runs at 02:40 and the dump is written at ~09:33, so it ships **yesterday's** dump
+  (~17 h old). That lag is inherent — one dump per day — and is not a fault.
+- `gzip -t` before the upload: a truncated dump that ships is worse than no dump, because it looks
+  like a backup. A corrupt newest dump fails the step; it does not silently skip to an older one.
+- **Local retention: newest 7 on the Air**, pruned by the same run and **only when that night's
+  offsite copy succeeded**. A failed restic must never delete the last local copy.
+- The step writes `~/.config/vault-backup/last-db-run` (`<ts> ok <snapshot> <file>`, or
+  `<ts> fail <why>`) and the watchdog's check 5d alerts when it is older than 36 h or not `ok`. It
+  gets its own status file so check 5c keeps its 26 h meaning for the vault, and a failed DB step
+  still exits the job non-zero (ADR-080: exit code, not log).
+
+Why ship a logical dump when the CNPG cluster already archives WAL and daily base backups to
+`s3://cnpg-backups/paperclip` on OMV (`ObjectStore paperclip-db-backups`, last success
+2026-11-30 03:03)? Because the two answer different questions: the physical backup restores **this**
+cluster into **this** CNPG, while the logical dump is `pg_restore`-able into any Postgres of any
+major version, is what Paperclip's own admin restore path consumes, and can be read with `zless` to
+answer a single question without a restore. It costs one deduplicated delta per night. So the
+premise of GUL-2498 ("if the SSD dies, the board is gone") was half wrong — the board was already
+recoverable — and the dump is the second, portable road, not the only one.
+
 ## Consequences
 
 - The vault and the Image Studio backlog now survive the loss of the Air, a bad sync, or a wiped
