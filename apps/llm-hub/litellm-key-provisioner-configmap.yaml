@@ -1,7 +1,15 @@
 ---
 # ConfigMap for the LiteLLM virtual-key model-whitelist provisioner.
-# The script runs inside a CronJob and ensures every declared user key has
-# access to the same model list that is configured in the LiteLLM proxy.
+# The script ensures every declared user key has access to the same model list
+# that is configured in the LiteLLM proxy. It runs in two places (GUL-2390):
+#
+#   * the litellm pod's `key-grant-reconciler` init container, with
+#     PROVISION_MODE=init - it reconciles the grants against the proxy the
+#     Service still points at (the old pod) BEFORE the new proxy starts, so a
+#     route change and its key grants land as one unit;
+#   * the hourly litellm-key-provisioner CronJob, which keeps the same lists
+#     reconciled as the drift net and runs in the default (fail-loud) mode.
+#
 # Uses only Python stdlib, so no runtime package installs are needed.
 apiVersion: v1
 kind: ConfigMap
@@ -13,11 +21,20 @@ data:
     import json
     import os
     import sys
+    import time
     import urllib.error
     import urllib.request
 
     LITELLM_URL = os.environ.get("LITELLM_URL", "http://litellm:4000")
     MASTER_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
+    # GUL-2390: never touch a key until the proxy we talk to answers.
+    LITELLM_HEALTH_PATH = os.environ.get("LITELLM_HEALTH_PATH", "/health/liveliness")
+    # `init` = the pod's init container: give up quietly after the budget, because
+    # the new proxy cannot start until this container exits. Anything else = the
+    # CronJob drift net, which fails loud and never skips.
+    PROVISION_MODE = os.environ.get("PROVISION_MODE", "cron").strip().lower()
+    DEFAULT_WAIT_SECONDS = 300
+    DEFAULT_POLL_SECONDS = 1.0
     DESIRED_MODELS = [
         "kimi-k2.7-code",
         # Ollama Cloud models (all with -ollama suffix)
@@ -155,9 +172,96 @@ data:
             raise
 
 
+    def provision_wait_seconds():
+        raw = os.environ.get("PROVISION_WAIT_SECONDS", "").strip()
+        if not raw:
+            return DEFAULT_WAIT_SECONDS
+        try:
+            budget = int(raw)
+        except ValueError:
+            print(f"WARN: PROVISION_WAIT_SECONDS={raw!r} is not an integer; using {DEFAULT_WAIT_SECONDS}")
+            return DEFAULT_WAIT_SECONDS
+        if budget <= 0:
+            print(f"WARN: PROVISION_WAIT_SECONDS={raw!r} is not positive; using {DEFAULT_WAIT_SECONDS}")
+            return DEFAULT_WAIT_SECONDS
+        return budget
+
+
+    def provision_poll_seconds():
+        raw = os.environ.get("PROVISION_POLL_SECONDS", "").strip()
+        if not raw:
+            return DEFAULT_POLL_SECONDS
+        try:
+            interval = float(raw)
+        except ValueError:
+            return DEFAULT_POLL_SECONDS
+        return interval if interval > 0 else DEFAULT_POLL_SECONDS
+
+
+    def proxy_is_healthy():
+        # A health probe only: no key, no model list, nothing that can grant or
+        # revoke access. Anything but a 2xx (or any connection error) is "not yet".
+        req = urllib.request.Request(
+            f"{LITELLM_URL}{LITELLM_HEALTH_PATH}",
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                return 200 <= resp.getcode() < 300
+        except urllib.error.HTTPError as e:
+            print(f"{LITELLM_HEALTH_PATH} -> HTTP {e.code} (waiting)")
+            return False
+        except Exception as e:  # noqa: BLE001 - any transport error means "not up yet"
+            print(f"{LITELLM_HEALTH_PATH} -> {type(e).__name__}: {e} (waiting)")
+            return False
+
+
+    def wait_for_health(budget_seconds, poll_seconds):
+        """True once the proxy answers its health probe, False when the budget runs out."""
+        deadline = time.monotonic() + budget_seconds
+        probes = 0
+        while True:
+            probes += 1
+            if proxy_is_healthy():
+                print(f"proxy healthy at {LITELLM_URL} after {probes} probe(s)")
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print(
+                    f"proxy at {LITELLM_URL} did not answer {LITELLM_HEALTH_PATH} "
+                    f"within {budget_seconds}s ({probes} probe(s))"
+                )
+                return False
+            time.sleep(min(poll_seconds, remaining))
+
+
     def main():
         if not MASTER_KEY:
             print("LITELLM_MASTER_KEY not set; aborting")
+            sys.exit(1)
+
+        wait_seconds = provision_wait_seconds()
+        print(
+            f"mode={PROVISION_MODE}: waiting up to {wait_seconds}s for "
+            f"{LITELLM_URL}{LITELLM_HEALTH_PATH}"
+        )
+        if not wait_for_health(wait_seconds, provision_poll_seconds()):
+            if PROVISION_MODE == "init":
+                # GUL-2390 cold start: with no old pod behind the Service there is
+                # nothing to reconcile against, and the new proxy cannot start
+                # until this container exits. Skip quietly - the hourly CronJob
+                # drift net picks the grants up.
+                print(
+                    f"SKIPPED: no proxy health within {wait_seconds}s; leaving the key "
+                    "grants to the litellm-key-provisioner CronJob"
+                )
+                return
+            # The CronJob is the drift net: a proxy it cannot reach is a failed
+            # Job, never a silent skip.
+            print(
+                f"ERROR: no proxy health within {wait_seconds}s; failing loud "
+                "(only the init container may skip)"
+            )
             sys.exit(1)
 
         desired_models = expand_models(DESIRED_MODELS)
