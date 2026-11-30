@@ -95,7 +95,9 @@ done
 # ---- 3b. the scheduled jobs: system domain, appliance user, a real schedule ----
 # ADR-107/108. These are the jobs that went silent on 2026-10-29 because they
 # lived in gui/501: assert the shape that would have caught it.
-SCHEDULED="hermes-state-backup hermes-memory-watchdog"
+# GUL-2497: log-rotate is a scheduled job like the others and gets the same
+# shape assertions for free — it is a daemon, so it must be in system/ too.
+SCHEDULED="hermes-state-backup hermes-memory-watchdog log-rotate"
 for job in $SCHEDULED; do
   plist="$HERE/launchd/daemons/com.gulasz101.$job.plist"
   if [ ! -f "$plist" ]; then fail "missing scheduled-job plist launchd/daemons/com.gulasz101.$job.plist"; continue; fi
@@ -310,6 +312,30 @@ rm -f "/tmp/host-tree-check.$$"
 for tool in homelab-install-daemons.sh homelab-drill-session-loss.sh homelab-recover-appliance.sh homelab-heartbeat.sh homelab-appliance-watchdog.sh homelab-service-run.sh homelab-lib.sh; do
   [ -f "$HERE/bin/$tool" ] && ok "bin/$tool present" || fail "bin/$tool missing"
 done
+
+# ---- 5b. log rotation proves its own semantics (GUL-2497) --------------
+# The rotation is copy+gzip+truncate in place because launchd holds the O_APPEND
+# fd forever: a rename (what newsyslog does) would leave every daemon writing
+# into its own rotated file. The test asserts exactly that, with a writer that
+# holds the fd across the rotation — the assertion that a newsyslog config could
+# never pass. It runs on Linux too (stat flavour is detected inside).
+if [ -f "$HERE/bin/log-rotate.sh" ]; then
+  rot=$(bash "$HERE/bin/log-rotate.sh" --self-test 2>&1)
+  printf '%s\n' "$rot" | grep -q 'self-test: PASS' \
+    && ok "log-rotate self-test passes" \
+    || { printf '%s\n' "$rot" | sed 's/^/    /'; fail "bin/log-rotate.sh --self-test failed"; }
+  printf '%s\n' "$rot" | grep -q 'the OPEN fd kept writing to the live path' \
+    && ok "log-rotate: the live file grows again after an in-place truncate" \
+    || fail "log-rotate self-test did not assert the open fd keeps writing"
+  printf '%s\n' "$rot" | grep -q 'the .0.gz did not grow' \
+    && ok "log-rotate: the generation stays closed (no rename shadow-log)" \
+    || fail "log-rotate self-test did not assert the generation stays closed"
+  grep -q 'StartCalendarInterval' "$HERE/launchd/daemons/com.gulasz101.log-rotate.plist" 2>/dev/null \
+    && ok "log-rotate runs on a calendar schedule, not KeepAlive" \
+    || fail "com.gulasz101.log-rotate.plist has no StartCalendarInterval"
+else
+  fail "bin/log-rotate.sh missing (GUL-2497): ~/Library/Logs/homelab grows without bound"
+fi
 
 # ---- 6. the tree carries no credentials --------------------------------
 # Tokens/keys belong in 1Password + the host, never in this public repo.
