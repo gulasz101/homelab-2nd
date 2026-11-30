@@ -31,6 +31,9 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TREE_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# Repo root: where .sops.yaml lives. sops --encrypt of a TMPDIR file finds no
+# creation rules unless this is passed explicitly.
+REPO_ROOT=$(cd "$TREE_DIR/../.." && pwd)
 
 # Host paths, copied from the shared host library rather than sourced. Reason:
 # the Hermes lifecycle guard refuses to run a script that transitively reads
@@ -184,7 +187,13 @@ PY
     die "could not rebuild the secret (nothing changed)"
   fi
   chmod 600 "$tmp.yaml"
-  if ! as_user "$SOPS_BIN" --encrypt --input-type yaml --output-type yaml "$tmp.yaml" > "$tmp.enc" 2>/dev/null; then
+  # Encrypted as root on purpose: the plaintext blob above is root-owned 0600,
+  # and `sudo -u paperclip sops` cannot read it. Encryption needs only the age
+  # recipients from the creation rules, never a private key.
+  # --config, because sops finds creation rules by walking up from the working
+  # directory: encrypting a file in TMPDIR finds no .sops.yaml and fails with
+  # "no matching creation rules found".
+  if ! "$SOPS_BIN" --config "$REPO_ROOT/.sops.yaml" --encrypt --input-type yaml --output-type yaml "$tmp.yaml" > "$tmp.enc" 2>/dev/null; then
     die "re-encrypt failed; the secret is unchanged"
   fi
   mv "$tmp.enc" "$SECRET"
@@ -218,8 +227,8 @@ do_status() {
 do_check() {
   secret_state >/dev/null || die "the paperclip_token is not set yet — run: sudo $0$ARGS_HINT --set-paperclip-token"
   reporter_present || die "reporter missing: merge the GUL-827 PR and check out master in ~/Projects/star-office-ui-fork"
-  say "checking both doors as $HOMELAB_USER (no credential is printed)"
-  as_user /bin/sh "$WRAPPER" check
+  say "checking both doors as $HOMELAB_USER for instance $SECRET_NAME (no credential is printed)"
+  as_user env SOU_NAME="$SECRET_NAME" SOU_SECRET="$SECRET" SOU_REPORTER_CONFIG="$CONFIG" /bin/sh "$WRAPPER" check
 }
 
 do_install() {
