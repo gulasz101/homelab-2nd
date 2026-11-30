@@ -49,7 +49,7 @@ file — the cap counts every turn, and discovery spends them faster than writin
 2. Comment on the stage issue — the files you wrote, the command you ran, its AC lines. Short, no
    dumps.
 3. Run the hand-off PATCH that ends the stage description, verbatim, with your own key and run id.
-   It sets the issue `in_review` with Majster as the review participant. Do not compose your own
+   It sets the issue `in_review`; the engine reads the stage on its next tick. Do not compose your own
    PATCH, do not touch `executionPolicy`, do not set `blocked`.
 
 The script moves the work. Never create an issue, never create an interaction card, never assign

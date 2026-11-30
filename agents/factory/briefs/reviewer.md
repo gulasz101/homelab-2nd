@@ -68,7 +68,7 @@ never as a `-d @file` (refused: the body must be inline).
    each. No dumps. This role cannot post a comment through the API (`POST /issues/<id>/comments` is
    refused by design) and the hand-off ends the run, so there is no separate comment step.
 3. Run the hand-off PATCH that ends the stage description, verbatim, with your own key and run id.
-   It sets the issue `in_review` with Majster as the review participant. Do not compose your own
+   It sets the issue `in_review`; the engine reads the stage on its next tick. Do not compose your own
    PATCH, do not touch `executionPolicy`, do not set `blocked`.
 
 The script decides what happens next. Never create an issue, never create an interaction card,
