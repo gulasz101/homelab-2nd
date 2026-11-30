@@ -1674,12 +1674,13 @@ class Engine:
 
     # -- catch-up: "the head branch is not up to date" -------------------------------
     def catch_up(self, st: dict, view: dict) -> None:
-        """The ruleset wants the PR branch up to date with `main`. When `main` moved after
-        the gate, the App's merge is refused. Then the engine asks GitHub to merge `main`
-        into the PR branch ("Update branch"), and merges only if the new head is exactly
-        the checked head + a commit of `main`, and CI passes on it. Every failure leaves
-        the merge to the owner, with a comment. It never stalls.
+        """The ruleset wants the PR branch up to date with the base branch. When the base
+        moved after the gate, the App's merge is refused. Then the engine asks GitHub to
+        merge the base into the PR branch ("Update branch"), and merges only if the new
+        head is exactly the checked head + a commit of the base, and CI passes on it.
+        Every failure leaves the merge to the owner, with a comment. It never stalls.
         """
+        base = st.get("base") or "main"
         gate = st.get("gate") or {}
         if (gate.get("autoMerge") or {}).get("merged") or gate.get("safety") \
                 or not self.repo_setting(st, "autoMerge"):
@@ -1699,11 +1700,11 @@ class Engine:
                                       % live_head[:12])
                 return
             if cu["count"] >= int(self.cfg.get("maxCatchUps", 3)):
-                self.give_up_catch_up(st, "the branch was updated %d times and `main` keeps moving."
-                                      % cu["count"])
+                self.give_up_catch_up(st, "the branch was updated %d times and `%s` keeps moving."
+                                      % (cu["count"], base))
                 return
             if not self.apply:
-                self.would("update PR #%s with main as the GitHub App" % number)
+                self.would("update PR #%s with %s as the GitHub App" % (number, base))
                 return
             env, err = self.app_env(st)
             if env is None:
@@ -1730,7 +1731,7 @@ class Engine:
         if env is None:
             self.give_up_catch_up(st, err)
             return
-        shape = self.catch_up_shape(repo, live_head, pending["from"], env)
+        shape = self.catch_up_shape(repo, live_head, pending["from"], base, env)
         if shape:
             self.give_up_catch_up(st, shape)
             return
@@ -1744,31 +1745,35 @@ class Engine:
                 self.give_up_catch_up(st, "CI on the updated head %s did not finish in time." % live_head[:12])
             return
         if ci != "pass":
-            self.give_up_catch_up(st, "CI `check` failed on the updated head %s (the change + newest `main`)."
-                                  % live_head[:12])
+            self.give_up_catch_up(st, "CI `check` failed on the updated head %s (the change + newest `%s`)."
+                                  % (live_head[:12], base))
             return
         cu["count"] += 1
         cu.pop("pending", None)
         cu.setdefault("heads", []).append({"from": pending["from"], "to": live_head, "at": iso()})
         pr["checkedHead"] = pr.get("checkedHead") or pending["from"]
         pr["head"] = live_head
-        why_note = ("branch updated with `main`: %s = checked head %s + `main`, CI `check` passed again"
-                    % (live_head[:12], pending["from"][:12]))
+        why_note = ("branch updated with `%s`: %s = checked head %s + `%s`, CI `check` passed again"
+                    % (base, live_head[:12], pending["from"][:12], base))
         merged, why = self.auto_merge(st, [], why_note)
         st.setdefault("gate", {})["autoMerge"] = {"merged": merged, "why": why, "afterCatchUp": True}
         link = pr.get("url") or "#%s" % number
         if merged:
-            comment = ("PR %s was behind `main`. The factory updated the branch, CI passed again, and it "
-                       "merged it (squash). %s" % (link, why))
+            comment = ("PR %s was behind `%s`. The factory updated the branch, CI passed again, and it "
+                       "merged it (squash). %s" % (link, base, why))
         else:
-            comment = ("PR %s was behind `main`. The factory updated the branch and CI passed, but did not "
-                       "merge it: %s Merge it on GitHub." % (link, why))
+            comment = ("PR %s was behind `%s`. The factory updated the branch and CI passed, but did not "
+                       "merge it: %s Merge it on GitHub." % (link, base, why))
         self.api.patch_issue(st["workOrderId"], {"comment": comment})
         self.save(st)
         self.note("pass" if merged else "waiting", "merge")
 
-    def catch_up_shape(self, repo: str, new_head: str, old_head: str, env: dict) -> str:
-        """'' when new_head is a merge of old_head (first parent) and a commit of `main`."""
+    def catch_up_shape(self, repo: str, new_head: str, old_head: str, base: str, env: dict) -> str:
+        """'' when new_head is a merge of old_head (first parent) and a commit of `base`.
+
+        The base is the work order's own (`st["base"]`), never a hardcoded `main`: a
+        `master` repo whose update merged `master` says "behind" against `main`.
+        """
         def api(path):
             proc = subprocess.run([factory.gh_bin(), "api", path], env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True)
@@ -1778,13 +1783,14 @@ class Engine:
         try:
             parents = [p.get("sha") for p in (api("repos/%s/commits/%s" % (repo, new_head)).get("parents") or [])]
             if len(parents) != 2 or parents[0] != old_head:
-                return ("the new head %s is not a merge of the checked head %s and `main` (parents: %s)."
-                        % (new_head[:12], old_head[:12], ", ".join(p[:12] for p in parents) or "none"))
-            status = api("repos/%s/compare/%s...main" % (repo, parents[1])).get("status")
+                return ("the new head %s is not a merge of the checked head %s and `%s` (parents: %s)."
+                        % (new_head[:12], old_head[:12], base,
+                           ", ".join(p[:12] for p in parents) or "none"))
+            status = api("repos/%s/compare/%s...%s" % (repo, parents[1], base)).get("status")
         except (SetupError, ValueError) as exc:
             return "could not read the new head %s: %s" % (new_head[:12], exc)
         if status not in ("identical", "ahead"):
-            return "the new head merged in %s, which is not on `main` (%s)." % (parents[1][:12], status)
+            return "the new head merged in %s, which is not on `%s` (%s)." % (parents[1][:12], base, status)
         return ""
 
     def give_up_catch_up(self, st: dict, why: str) -> None:
@@ -1793,8 +1799,8 @@ class Engine:
         cu.pop("pending", None)
         pr = st.get("pr") or {}
         self.api.patch_issue(st["workOrderId"], {
-            "comment": "PR %s is behind `main` and the factory could not update it: %s Merge it on GitHub."
-                       % (pr.get("url") or "#%s" % pr.get("number"), why)})
+            "comment": "PR %s is behind `%s` and the factory could not update it: %s Merge it on GitHub."
+                       % (pr.get("url") or "#%s" % pr.get("number"), st.get("base") or "main", why)})
         self.save(st)
 
     # -- awaiting_merge -----------------------------------------------------------
