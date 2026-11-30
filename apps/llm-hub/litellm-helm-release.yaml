@@ -472,17 +472,6 @@ spec:
           model: openai/gpt-oss:20b
           api_base: "https://ollama.com/v1"
           api_key: "os.environ/OLLAMA_API_KEY"
-      # ── GUL-2401 THROWAWAY PROBE ROUTE ─────────────────────────────────────
-      # Exists only to prove the GUL-2390 ordering guarantee: a values change
-      # that adds this route rolls the pod, and the key-grant-reconciler init
-      # container must grant hindsight-reflect-key the new alias BEFORE the new
-      # proxy serves it. Same upstream as gpt-oss-20b-ollama (cheap, already
-      # known good). Deleted in the same work order once the window is measured.
-      - model_name: probe-gul2401-ollama
-        litellm_params:
-          model: openai/gpt-oss:20b
-          api_base: "https://ollama.com/v1"
-          api_key: "os.environ/OLLAMA_API_KEY"
       - model_name: gpt-oss-120b-ollama
         litellm_params:
           model: openai/gpt-oss:120b
