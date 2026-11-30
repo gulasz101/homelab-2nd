@@ -411,6 +411,23 @@ else
     log "check5c skipped: homelab-lib.sh has no vault_backup_state"
 fi
 
+# ---- 5d. the Paperclip DB dump reached OMV in the last 36 h (GUL-2498) ------
+# The dumps lived only on the Air: one SSD failure and the whole board is gone.
+# vault-backup.sh ships the newest dump nightly (tag paperclip-db) and writes
+# ~/.config/vault-backup/last-db-run only when that step succeeded, so the file's
+# age is the whole check. 36 h = one missed 02:40 run plus slack.
+DB_STATUS="${PAPERCLIP_DB_STATUS:-${HOME}/.config/vault-backup/last-db-run}"
+if declare -F paperclip_db_backup_state >/dev/null; then
+    db_state="$(paperclip_db_backup_state "${DB_STATUS}" "$(date +%s)")"
+    log "check5d paperclip_db_backup=${db_state}"
+    case "${db_state}" in
+        ok\ *) ;;
+        *) maybe_alert "paperclip-db-backup-stale" "Hermes memory watchdog: the Paperclip DB dump has not been shipped to OMV in the last 36 h (${db_state}). The board exists only on the Air until this works. Read ~/Library/Logs/homelab/vault-backup.log (tag paperclip-db) and check ~/.paperclip/instances/default/data/backups." ;;
+    esac
+else
+    log "check5d skipped: homelab-lib.sh has no paperclip_db_backup_state"
+fi
+
 # ---- 10. agent rule files changed since the last run (GUL-1572) -------------
 # The Hermes gate exempts ~/.hermes, so an agent can rewrite any SOUL.md without
 # asking; the factory guard silently restores ~/paperclip-agents/*/AGENTS.md to its
