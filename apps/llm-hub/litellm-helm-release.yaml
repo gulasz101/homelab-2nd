@@ -151,10 +151,89 @@ spec:
     - name: litellm-session-callbacks
       configMap:
         name: litellm-session-callbacks
+    # GUL-2390: the key-grant reconciler script (same ConfigMap the CronJob runs).
+    - name: litellm-key-provisioner-scripts
+      configMap:
+        name: litellm-key-provisioner
+        defaultMode: 0755
     volumeMounts:
     - name: litellm-session-callbacks
       mountPath: /etc/litellm/custom_callbacks.py
       subPath: custom_callbacks.py
+
+    # GUL-2390: grants and routes land as one unit.
+    #
+    # A model_list change rolls this release, and the virtual-key whitelists used to
+    # catch up only on the next hourly litellm-key-provisioner run - so for up to an
+    # hour a routed model answered 403 key_model_access_denied on every service key
+    # (2026-11-29: the hungerg-free-go route, PR #325). The chart maps
+    # `extraInitContainers` to the pod's `initContainers:` (verified against
+    # litellm-helm 1.106.6: `helm template --set extraInitContainers[0].name=...`
+    # renders under the pod's initContainers), and an init container finishes before
+    # the proxy container starts. So this container reconciles the grants against
+    # the OLD proxy the Service still points at (`http://litellm:4000` resolves to
+    # the serving pod, because this pod is not Ready yet), and only then does the
+    # new proxy start serving. The hourly CronJob stays as the drift net.
+    #
+    # Cold start (no old pod behind the Service): nothing to reconcile against, so
+    # after PROVISION_WAIT_SECONDS the script prints SKIPPED and exits 0 instead of
+    # wedging the release - see docs/llm-hub-key-grants.md.
+    extraInitContainers:
+    - name: key-grant-reconciler
+      image: python:3.13-alpine
+      imagePullPolicy: IfNotPresent
+      command:
+      - python3
+      - -u
+      - /scripts/provision.py
+      env:
+        # Same env as the CronJob, or the init container would grant fewer keys.
+        - name: LITELLM_URL
+          value: "http://litellm:4000"
+        - name: PROVISION_MODE
+          value: "init"
+        # Keep the rollout quick: an unreachable proxy must not hold the release
+        # for long. 120s is longer than a proxy restart, short enough to notice.
+        - name: PROVISION_WAIT_SECONDS
+          value: "120"
+        - name: LITELLM_MASTER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-master-key
+              key: master-key
+        - name: WOJTEK_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: wojtek-key
+        - name: WIFE_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: wife-key
+        - name: HERMES_ANDRZEJ_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: hermes-andrzej-key
+        - name: HERMES_BILL_CIPHER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: hermes-bill-cipher-key
+        - name: PAPERCLIP_CODERS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: paperclip-coders-key
+        - name: HINDSIGHT_REFLECT_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-user-keys
+              key: hindsight-reflect-key
+      volumeMounts:
+      - name: litellm-key-provisioner-scripts
+        mountPath: /scripts
 
     # proxy_config is rendered into a ConfigMap and mounted as /etc/litellm/config.yaml
     proxy_config:
