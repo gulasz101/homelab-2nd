@@ -174,6 +174,59 @@ def git_branch() -> str:
     return run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO, check=True).strip()
 
 
+def main_upstream() -> tuple[str, str]:
+    """Return git's recorded upstream for main as (remote, merge); '' when unset."""
+    def get(key: str) -> str:
+        proc = subprocess.run(
+            ["git", "config", "--get", f"branch.main.{key}"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+        return proc.stdout.strip()
+
+    return get("remote"), get("merge")
+
+
+def ensure_main_upstream() -> bool:
+    """Return True if main tracks origin/main, repairing a clone that was retargeted.
+
+    `git push -u origin HEAD:refs/heads/<branch>` sets the upstream of the branch
+    that is CHECKED OUT, not of the branch named in the refspec. The sync used to
+    push its PR branch that way while sitting on main, so `branch.main.merge`
+    became `refs/heads/feat/weekly-model-sync-<date>-<sha>` and every later
+    `git pull` on main died with "Diverging branches can't be fast-forwarded"
+    although main carried no local commit (GUL-2499). The push no longer passes
+    -u; this repairs checkouts the old code already damaged and keeps the next
+    run from starting on a clone whose pull is broken.
+    """
+    remote, merge = main_upstream()
+    if remote == "origin" and merge == "refs/heads/main":
+        return True
+
+    proc = subprocess.run(
+        ["git", "branch", "--set-upstream-to=origin/main", "main"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        print(
+            f"main's upstream is {remote or '<unset>'}/{merge or '<unset>'} instead of "
+            f"origin/refs/heads/main and could not be repaired: "
+            f"{(proc.stderr or '').strip()}",
+            file=sys.stderr,
+        )
+        return False
+
+    print(
+        f"Repaired main's upstream: was {remote or '<unset>'}/{merge or '<unset>'}, "
+        f"now origin/refs/heads/main (GUL-2499).",
+        file=sys.stderr,
+    )
+    return True
+
+
 def preflight() -> bool:
     """Fail fast unless the checkout can safely receive an automated commit.
 
@@ -196,6 +249,11 @@ def preflight() -> bool:
             f"(git checkout main) - the sync commits and pushes to main itself.",
             file=sys.stderr,
         )
+        return False
+
+    # GUL-2499: a clone whose main tracks someone else's branch cannot be pulled,
+    # so it silently stops being updatable. Repair it, or refuse before committing.
+    if not ensure_main_upstream():
         return False
 
     run(["git", "fetch", "origin", "main"], cwd=REPO, check=True)
@@ -236,7 +294,13 @@ def open_sync_pr(commit_msg: str, body: str) -> str:
     """
     short = run(["git", "rev-parse", "--short=7", "HEAD"], cwd=REPO, check=True).strip()
     branch = f"feat/weekly-model-sync-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}-{short}"
-    run(["git", "push", "-u", "origin", f"HEAD:refs/heads/{branch}"], cwd=REPO, check=True)
+    # No -u. With an explicit refspec, -u records the upstream on the branch that
+    # is CHECKED OUT (main), not on the one pushed, which is how main ended up
+    # tracking a dated sync branch (GUL-2499). Nothing needs to track the PR
+    # branch: it exists to be merged and deleted.
+    run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], cwd=REPO, check=True)
+    if not ensure_main_upstream():
+        raise RuntimeError("main no longer tracks origin/main after pushing the sync branch")
     url = run(
         ["gh", "pr", "create", "--base", "main", "--head", branch, "--title", commit_msg, "--body", body],
         cwd=REPO,
