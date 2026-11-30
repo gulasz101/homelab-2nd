@@ -85,3 +85,38 @@ spec:
           annotations:
             summary: "LiteLLM CPU usage is above its request"
             description: "{{ $labels.pod }}/{{ $labels.container }} CPU usage exceeds the requested CPU for more than 5 minutes."
+
+        # GUL-2391 - measured baseline: on 2026-11-29 the weekly model sync
+        # repointed Hindsight's refresh lane to hungerg-free-go, the litellm pod
+        # rolled, and the hourly key grant followed about 40 s later. In that
+        # window 10 refreshes were answered 403 key_model_access_denied, then 41
+        # calls succeeded, and nothing paged. There is no Hindsight-side rule for
+        # this: hindsight_llm_calls_total carries only model, provider, scope and
+        # success, so it has no error text or status label and cannot isolate
+        # key_model_access_denied. The hub's failed-requests metric carries
+        # exception_class, and ModelAccessDeniedProxyException is that denial.
+        #
+        # Two arms, because one is not enough: increase() sees a denial counter
+        # that grew inside the window, but reads 0 for a brand-new series that
+        # has a single sample yet - exactly the lagging-grant case - so the
+        # second arm keeps a series that did not exist 5m ago. `unless` drops a
+        # series that was already there, so a past incident does not page for
+        # ever.
+        - alert: LiteLLMModelAccessDenied
+          expr: |
+            (
+              increase(litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"}[5m]) > 0
+            )
+            or
+            (
+              litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"} > 0
+              unless
+              litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"} offset 5m
+            )
+          for: 1m
+          labels:
+            severity: warning
+            namespace: llm-hub
+          annotations:
+            summary: "LiteLLM denied a key access to a model (403 key_model_access_denied)"
+            description: "Key {{ $labels.api_key_alias }} is being denied model {{ $labels.requested_model }}: LiteLLM answers 403 key_model_access_denied, which is a model-route change that landed before the key grant did. Check the litellm-key-provisioner CronJob and fire it by hand if this is still firing - the grant it writes is what lets this key use this model."
