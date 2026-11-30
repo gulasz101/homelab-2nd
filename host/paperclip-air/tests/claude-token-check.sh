@@ -227,16 +227,18 @@ case "$msg" in
 esac
 absent "$msg" "sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}" "the alert carries no token"
 
-# The expiry branch, end to end, with the mint date set back 11 months.
+# The expiry branch, end to end, with the mint date set 335 days back so the
+# 30-day warning fires. Time-independent on purpose: claude_token_state ages the
+# mint against the real UTC clock (CLAUDE_TOKEN_TODAY is not read), so the
+# fixture has to move with today. A hardcoded date here is a time bomb — it went
+# exactly 365 days stale and turned this test red on 2026-11-30 (GUL-2439).
 printf '5|%s\n' "$(sha "$STANDIN")" > "$FAKE_VAULT_FILE"
-printf 'minted=%s\n' "2025-11-30" > "$CLAUDE_TOKEN_MINT_FILE"
-export CLAUDE_TOKEN_TODAY="2026-10-31"
-# The library uses today's date; pin it for the check by exporting a fake `date`
-# is over-engineering, so assert on the branch rather than the number.
+minted=$("$PY" -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc).date() - datetime.timedelta(days=335)).isoformat())')
+printf 'minted=%s\n' "$minted" > "$CLAUDE_TOKEN_MINT_FILE"
 state=$(claude_token_state)
 case "$state" in
-  expiring:*) pass "a mint date 11 months old reports expiring ($state)" ;;
-  ok:*) fail "11-month-old mint date must not read ok: $state" ;;
+  expiring:*) pass "a mint date 335 days old reports expiring ($state)" ;;
+  ok:*) fail "335-day-old mint date must not read ok: $state" ;;
   *) fail "unexpected verdict for an old mint date: $state" ;;
 esac
 exp_msg=$(claude_token_alert_message "$state")
