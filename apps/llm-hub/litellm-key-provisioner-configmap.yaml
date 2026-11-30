@@ -64,9 +64,6 @@ data:
         # (GUL-1431; Gemma and the local Qwens were deleted on 2026-11-12).
         "qwen3.6-35b-a3b-local",
         "qwen3.6-35b-a3b-local-nothink",
-        # GUL-2401 THROWAWAY: probe route granted by the init container in the
-        # same roll as the route itself. Removed with the route.
-        "probe-gul2401-ollama",
         # Local Ollama models formerly used by the Honcho deriver (Honcho
         # retired, GUL-355/GUL-402); kept routed for Hindsight experiments and
         # the OpenChamber agents.
