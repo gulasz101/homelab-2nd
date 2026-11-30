@@ -96,6 +96,14 @@ spec:
         # key_model_access_denied. The hub's failed-requests metric carries
         # exception_class, and ModelAccessDeniedProxyException is that denial.
         #
+        # The wire name is litellm_proxy_failed_requests_metric_total, not the
+        # bare name from LiteLLM's metric table: this counter is a
+        # prometheus_client Counter, and that client appends `_total` when it
+        # exposes a counter, so a selector on the bare name matches no series
+        # and the alert would never fire. LiteLLM's docs say as much - "you
+        # should consume the _total metrics for your counting purposes"
+        # (docs.litellm.ai/docs/proxy/prometheus, FAQ `_created` vs `_total`).
+        #
         # Two arms, because one is not enough: increase() sees a denial counter
         # that grew inside the window, but reads 0 for a brand-new series that
         # has a single sample yet - exactly the lagging-grant case - so the
@@ -105,13 +113,13 @@ spec:
         - alert: LiteLLMModelAccessDenied
           expr: |
             (
-              increase(litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"}[5m]) > 0
+              increase(litellm_proxy_failed_requests_metric_total{exception_class="ModelAccessDeniedProxyException"}[5m]) > 0
             )
             or
             (
-              litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"} > 0
+              litellm_proxy_failed_requests_metric_total{exception_class="ModelAccessDeniedProxyException"} > 0
               unless
-              litellm_proxy_failed_requests_metric{exception_class="ModelAccessDeniedProxyException"} offset 5m
+              litellm_proxy_failed_requests_metric_total{exception_class="ModelAccessDeniedProxyException"} offset 5m
             )
           for: 1m
           labels:
