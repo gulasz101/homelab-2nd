@@ -722,3 +722,22 @@ agent_rules_changed() {
        END { for (p in old) if (!(p in seen)) print "removed " p }' "$1" "$2" | LC_ALL=C sort
   return 0
 }
+
+# ---------------------------------------------------------------------------
+# FLUX fence (2026-11-30 post-mortem). FLUX runs ONLY on the M1 Max, through
+# `ssh m1max '~/.local/bin/gpu-slot.sh run flux2-klein -- …'`. On this 16 GB Air
+# two FLUX loads (16.5 + 14 GB) starved watchdogd and kernel-panicked the host
+# at 15:07; Szarik had built ~/.venvs/sou-flux here itself, as its skill told it
+# to. The venv was renamed to sou-flux.DISABLED-use-m1max and the model deleted.
+# Prints one line per thing that brings FLUX back to this host; nothing = fenced.
+#   $1 = home directory to inspect. FLUX_FENCE_PGREP overrides pgrep (tests).
+flux_on_air_findings() {
+  local home="$1" d pg="${FLUX_FENCE_PGREP:-pgrep}" pids
+  [ -d "$home/.venvs/sou-flux" ] && echo "venv $home/.venvs/sou-flux"
+  for d in "$home"/.cache/huggingface/hub/models--black-forest-labs--FLUX*; do
+    [ -d "$d" ] && echo "model $d"
+  done
+  pids=$("$pg" -f '/sou-flux/bin/python' 2>/dev/null | paste -sd, - || true)
+  [ -n "$pids" ] && echo "process pid $pids (sou-flux python running on this host)"
+  return 0
+}

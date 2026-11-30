@@ -27,6 +27,17 @@
 #                   image job holds the slot (exit 75). Recorded in
 #                   $STATE_DIR/resident so a reboot keeps it switched.
 #   release         drop the switch and load the default model back.
+#   run <engine> -- <command...>
+#                   THE way for an agent to run a local image job (e.g. the
+#                   SOU FLUX generator). Waits until no other job holds the GPU
+#                   (an exclusive job lock, and no live image-studio marker),
+#                   then begin, runs the command, end — end always runs, also on
+#                   Ctrl-C/kill. Keeps the marker fresh while the command runs,
+#                   so the keeper never reloads the LLM under a long job. Exits
+#                   with the command's code, or 75 after GPU_SLOT_WAIT_SECS of
+#                   waiting. `begin` alone does not queue: a second `begin`
+#                   overwrites the marker and the first `end` reloads the LLM
+#                   under the second job (2026-11-30 post-mortem).
 #
 # Only ONE model may be resident, and the homelab's LiteLLM routes are written
 # for the default one. With JIT off, LM Studio answers any request with whatever
@@ -58,9 +69,11 @@ LOG_FILE="${GPU_SLOT_LOG:-$HOME/Library/Logs/homelab/gpu-slot.log}"
 DRAIN_SECS="${GPU_SLOT_DRAIN_SECS:-90}"
 MAX_SECS="${GPU_SLOT_MAX_SECS:-3600}"
 POLL_SECS="${GPU_SLOT_POLL_SECS:-3}"
+WAIT_SECS="${GPU_SLOT_WAIT_SECS:-7200}"
 
 MARKER="$STATE_DIR/image-job"
 LOAD_LOCK="$STATE_DIR/load.lock"
+JOB_LOCK="$STATE_DIR/job.lock"
 # The model that owns the slot when no image job does: "<key> <identifier>
 # <context> <parallel>". Absent = the built-in default (see DEFAULT_*). Written
 # by `use`, removed by `release`. The keeper reads it, so a switched model stays
@@ -262,6 +275,86 @@ cmd_release() {
   load_model
 }
 
+# Queue for local image jobs: one at a time, begin/end around the command.
+job_lock_owner() { cat "$JOB_LOCK/pid" 2>/dev/null; }
+job_lock_is_stale() {
+  local owner
+  owner=$(job_lock_owner)
+  if [ -n "$owner" ]; then
+    kill -0 "$owner" 2>/dev/null && return 1
+    return 0
+  fi
+  # Lock without a pid: its owner died between mkdir and writing the pid.
+  [ -n "$(find "$JOB_LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ]
+}
+
+cmd_run() {
+  local engine="${1:-}" waited=0 rc
+  [ $# -gt 0 ] && shift
+  [ "${1:-}" = "--" ] && shift
+  if [ -z "$engine" ] || [ $# -eq 0 ]; then
+    echo "usage: gpu-slot.sh run <engine> -- <command...>" >&2
+    return 64
+  fi
+  while :; do
+    if mkdir "$JOB_LOCK" 2>/dev/null; then
+      echo $$ >"$JOB_LOCK/pid"
+      # An image-studio job uses begin/end without the lock: wait for it too.
+      if marker_is_live; then
+        rm -rf "$JOB_LOCK"
+      else
+        break
+      fi
+    elif job_lock_is_stale; then
+      log "stale job lock (pid $(job_lock_owner)), removing"
+      rm -rf "$JOB_LOCK"
+      continue
+    fi
+    if [ "$waited" -ge "$WAIT_SECS" ]; then
+      log "run $engine gave up after ${waited}s waiting for the GPU slot"
+      echo "gpu-slot: GPU busy for ${waited}s (job lock pid $(job_lock_owner), marker $(marker_pid)); giving up" >&2
+      return 75
+    fi
+    if [ $((waited % 60)) -eq 0 ]; then
+      log "run $engine waiting for the GPU slot (job lock pid $(job_lock_owner), marker $(marker_pid))"
+      echo "gpu-slot: waiting for the GPU slot, another image job is running..." >&2
+    fi
+    sleep "$POLL_SECS"
+    waited=$((waited + POLL_SECS))
+  done
+  log "run $engine pid $$ got the slot after ${waited}s: $*"
+  # Globals, not locals: the EXIT trap runs after this function has returned.
+  RUN_HB=''
+  RUN_CHILD=''
+  # The command runs in the background and we `wait` for it: bash defers a
+  # trap until a FOREGROUND child exits, so a killed run would otherwise keep
+  # the slot until the job finished on its own. The signal goes to the job too.
+  trap '[ -n "${RUN_CHILD:-}" ] && kill -TERM "$RUN_CHILD" 2>/dev/null; exit 130' INT
+  trap '[ -n "${RUN_CHILD:-}" ] && kill -TERM "$RUN_CHILD" 2>/dev/null; exit 143' TERM HUP
+  trap '[ -n "${RUN_HB:-}" ] && kill "$RUN_HB" 2>/dev/null; cmd_end; rm -rf "$JOB_LOCK"' EXIT
+  GPU_SLOT_OWNER_PID=$$ cmd_begin "$engine"
+  # Heartbeat: re-stamp the marker so a job longer than GPU_SLOT_MAX_SECS
+  # is not mistaken for a stale one by the keeper.
+  # Own fds closed, short sleeps: it must not hold the caller's pipe open,
+  # and it must die promptly when killed.
+  ( trap 'exit 0' TERM
+    n=0
+    while :; do
+      sleep 5 & wait $!
+      n=$((n + 5))
+      if [ $((n % 60)) -eq 0 ] && [ -f "$MARKER" ]; then
+        printf '%s %s %s\n' "$$" "$engine" "$(date +%s)" >"$MARKER"
+      fi
+    done ) </dev/null >/dev/null 2>&1 &
+  RUN_HB=$!
+  "$@" &
+  RUN_CHILD=$!
+  wait "$RUN_CHILD"
+  rc=$?
+  log "run $engine pid $$ finished rc=$rc"
+  return "$rc"
+}
+
 case "${1:-}" in
   begin)   shift; cmd_begin "$@" ;;
   end)     cmd_end ;;
@@ -269,5 +362,6 @@ case "${1:-}" in
   status)  cmd_status ;;
   use)     shift; cmd_use "$@" ;;
   release) cmd_release ;;
-  *) echo "usage: gpu-slot.sh begin <engine> | end | keep | status | use <model-key> [context] [parallel] [identifier] | release" >&2; exit 64 ;;
+  run)     shift; cmd_run "$@"; exit $? ;;
+  *) echo "usage: gpu-slot.sh begin <engine> | end | keep | status | use <model-key> [context] [parallel] [identifier] | release | run <engine> -- <command...>" >&2; exit 64 ;;
 esac
