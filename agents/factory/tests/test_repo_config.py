@@ -11,7 +11,7 @@ AC-2: the engine passes a repo's neverPaths to the gate, never auto-merges a
 Stdlib only, offline: a stub `gh` served from generated fixtures, throw-away
 git repos under `tempfile.mkdtemp()`, and engine.py driven in-process with
 `subprocess`/gh/App-token seams stubbed. Nothing reads `$HOME` or a file
-outside the repo and the temp dirs, so the Mac and CI agree.
+outside the repo and the temp dirs, so the M1 Air and CI agree.
 
     python3 agents/factory/tests/test_repo_config.py            (both ACs)
     python3 agents/factory/tests/test_repo_config.py --ac AC-1  (one AC)

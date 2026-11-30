@@ -4,7 +4,7 @@
   GUL-437 / GUL-617: daily factory-guard self-test on the Air. Zero model, zero tokens.
 
   GUL-617 moved this from ~/Library/LaunchAgents (gui/501) to a SYSTEM LaunchDaemon.
-  Why: this Mac is a headless appliance, not a desktop. On 2026-10-29 at 09:39:16
+  Why: the M1 Air is a headless appliance, not a desktop. On 2026-10-29 at 09:39:16
   WindowServer was killed by the userspace watchdog (OS_REASON_WATCHDOG; spin report
   WindowServer_2026-10-29-093900_paperclip.userspace_watchdog_timeout.spin). The Aqua
   session was torn down and the machine sat at the login window from then on. A gui/501
@@ -12,7 +12,7 @@
   exactly the failure it exists to catch. A system LaunchDaemon with UserName=paperclip
   needs no login session and survives a WindowServer death.
 
-  Fires at 04:45 Warsaw wall time, before the 05:30 PM round. The Mac's system
+  Fires at 04:45 Warsaw wall time, before the 05:30 PM round. The M1 Air's system
   timezone is Europe/Berlin, which carries the same UTC offset and the same EU
   DST rules as Europe/Warsaw all year, so system-local 04:45 IS 04:45 Warsaw —
   no TZ trick needed (launchd only understands system-local wall time anyway).
