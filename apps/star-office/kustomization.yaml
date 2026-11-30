@@ -11,6 +11,9 @@ resources:
   - star-office-db-credentials.sops.yaml
   - star-office-minio-backup-creds.sops.yaml
   - star-office-mattermost-webhook-url.sops.yaml
+  # Lodge v4: one ingest token per agent (GUL-2339). Recovery copy only —
+  # reporters on the Mac read their own token from their local config.
+  - lodge-agent-tokens.sops.yaml
   - star-office-tunnel-token.sops.yaml
   # CNPG cluster + backups
   - star-office-db-objectstore.yaml
