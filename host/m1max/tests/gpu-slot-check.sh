@@ -15,6 +15,11 @@
 #   8. release loads the default back and drops the switch
 #   9. use refuses while an image job holds the slot
 #  10. bash 3.2 parses it, no bash-4-only constructs
+#  11. run: begin/command/end, exit code passed through, model back after
+#  12. run: two jobs at once never overlap (the second waits for the first)
+#  13. run: waits while an image-studio job (begin/end, no lock) holds the slot
+#  14. run: a stale job lock (dead owner) is cleared
+#  15. run: end still runs when the job is killed
 #
 # Exit 0 = all good. Exit 1 = at least one check failed.
 # ---------------------------------------------------------------------------
@@ -160,5 +165,57 @@ slot use flint >/dev/null 2>&1; rc=$?
 [ "$rc" = "75" ] && [ "$(instances)" = "0" ] && pass "use refuses while an image job holds the slot" \
   || fail "use during an image job: rc=$rc, $(instances) instance(s) loaded"
 rm -f "$WORK/slot/image-job"
+
+# 11. run: round trip, exit code passes through, model back afterwards
+: >"$S"; echo "saluki-27b idle" >"$S"; rm -rf "$WORK/slot/job.lock" "$WORK/slot/image-job"
+slot run flux2-klein -- bash -c "[ -f '$WORK/slot/image-job' ] && [ \$(grep -c . '$S' || true) = 0 ] && exit 7"; rc=$?
+[ "$rc" = "7" ] && pass "run holds the slot (marker set, model unloaded) and passes the exit code" \
+  || fail "run: command saw the wrong slot state or rc ($rc)"
+[ "$(instances)" = "1" ] && [ ! -f "$WORK/slot/image-job" ] && [ ! -d "$WORK/slot/job.lock" ] \
+  && pass "run ends: model reloaded, marker and lock gone" || fail "run left state: $(instances) loaded, $(ls "$WORK/slot")"
+
+# 12. run: two jobs at once are serialised
+J="$WORK/jobs.log"; : >"$J"
+job() { echo "start $1" >>"$J"; sleep 2; echo "stop $1" >>"$J"; }
+export -f job; export J
+slot run flux2-klein -- bash -c 'job A' & a=$!
+sleep 0.5
+slot run flux2-klein -- bash -c 'job B' & b=$!
+wait "$a" "$b"
+order=$(tr '\n' ',' <"$J")
+case "$order" in
+  "start A,stop A,start B,stop B,"|"start B,stop B,start A,stop A,") pass "two run jobs do not overlap ($order)" ;;
+  *) fail "run jobs overlapped: $order" ;;
+esac
+[ "$(instances)" = "1" ] && pass "after two queued jobs exactly one instance is loaded" || fail "after two jobs: $(instances) instance(s)"
+
+# 13. run waits for a live image-studio marker (begin without the lock)
+printf '%s ideogram4 %s\n' "$$" "$(date +%s)" >"$WORK/slot/image-job"
+( sleep 2; rm -f "$WORK/slot/image-job" ) &
+t0=$(date +%s)
+slot run flux2-klein -- true
+t1=$(date +%s); wait
+[ $((t1 - t0)) -ge 2 ] && pass "run waits for an image-studio job to finish" || fail "run did not wait for the image-studio marker ($((t1 - t0))s)"
+
+# 13b. run gives up with 75 after GPU_SLOT_WAIT_SECS
+printf '%s ideogram4 %s\n' "$$" "$(date +%s)" >"$WORK/slot/image-job"
+GPU_SLOT_WAIT_SECS=2 slot run flux2-klein -- true 2>/dev/null; rc=$?
+[ "$rc" = "75" ] && pass "run gives up with 75 when the slot stays busy" || fail "run busy timeout rc=$rc"
+rm -f "$WORK/slot/image-job"
+
+# 14. stale job lock: owner is dead
+( trap - EXIT; exit 0 ) & dead=$!; wait "$dead" 2>/dev/null
+mkdir -p "$WORK/slot/job.lock"; echo "$dead" >"$WORK/slot/job.lock/pid"
+GPU_SLOT_WAIT_SECS=5 slot run flux2-klein -- true; rc=$?
+[ "$rc" = "0" ] && grep -q "stale job lock" "$WORK/slot.log" && pass "run clears a stale job lock" || fail "stale job lock not cleared (rc=$rc)"
+
+# 15. killed job: end still runs
+: >"$S"; echo "saluki-27b idle" >"$S"
+# Start the script itself, not via slot(): $! must be gpu-slot.sh, not a subshell.
+bash "$TARGET" run flux2-klein -- sleep 30 & r=$!
+sleep 2; kill -TERM "$r"; wait "$r" 2>/dev/null
+sleep 2
+[ "$(instances)" = "1" ] && [ ! -f "$WORK/slot/image-job" ] && [ ! -d "$WORK/slot/job.lock" ] \
+  && pass "a killed run still ends the slot" || fail "killed run left: $(instances) loaded, $(ls "$WORK/slot")"
 
 exit "$RC"

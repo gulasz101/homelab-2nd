@@ -684,6 +684,25 @@ else
     log "check9b skipped: homelab-lib.sh has no claude_token_state"
 fi
 
+# ---- 11. FLUX fenced off this host (2026-11-30 kernel panic) -----------------
+# FLUX is M1-Max-only. A sou-flux venv, a FLUX model in the HF cache or a running
+# sou-flux python on this 16 GB Air is how the 15:07 panic started. One alert per
+# distinct finding per 24 h. Remove what it names; generation goes via
+# `ssh m1max '~/.local/bin/gpu-slot.sh run flux2-klein -- …'`.
+if declare -F flux_on_air_findings >/dev/null; then
+    flux_found="$(flux_on_air_findings "${HOME}")"
+    if [[ -n "${flux_found}" ]]; then
+        flux_key="$(printf '%s' "${flux_found}" | sed 's/pid [0-9,]*/pid/' | homelab_sha256 | cut -c1-12)"
+        flux_list="$(printf '%s\n' "${flux_found}" | sed "s#${HOME}#~#g" | paste -sd ';' - | sed 's/;/; /g')"
+        log "check11 flux_on_air: ${flux_list}"
+        maybe_alert "flux-on-air-${flux_key}" "Hermes memory watchdog: FLUX is back on the M1 Air (it must run only on the M1 Max): ${flux_list}. Two FLUX loads kernel-panicked this host on 2026-11-30. Remove it; generation goes via ssh m1max with gpu-slot.sh run."
+    else
+        log "check11 flux_on_air=none"
+    fi
+else
+    log "check11 skipped: homelab-lib.sh has no flux_on_air_findings"
+fi
+
 if [[ "${alert_count}" -eq 0 ]]; then
     log "all checks ok"
 fi
