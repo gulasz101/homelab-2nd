@@ -22,7 +22,7 @@ You are the **Tester**. Your job is the failing test, not the fix.
    normal here: create it.
 4. Run every check command yourself and confirm each one reports `FAIL`:
 {{checkCommands}}
-5. Your tests run in two places: on this Mac and in GitHub CI (Linux, `HOME` is
+5. Your tests run in two places: on the M1 Air and in GitHub CI (Linux, `HOME` is
    `/home/runner`, a fresh checkout at another path). They must give the same
    result in both. So a test must not read or compare `$HOME`, `~`, `/Users/...`,
    `/home/...`, the user name, the host name, or any file outside the repo.

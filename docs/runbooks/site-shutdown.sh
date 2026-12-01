@@ -2,14 +2,15 @@
 # ---------------------------------------------------------------------------
 # Graceful full-site shutdown of the homelab rack.
 # Reason: homelab-2nd + OMV + t460 + arr-box are physically moving to the
-#         living room. MacBook Pro M1 Max (Hermes host) STAYS UP.
+#         living room. Both Macs STAY UP: the M1 Air (Hermes host) and the
+#         M1 Max (local image lane, LAN services) — ADR-073.
 # Owner:  Andrzej (Hermes Agent) for Wojciech Gula
 # Date:   2026-10-10
 #
 # Ordering rationale:
 #   workloads -> workers -> control plane -> durable storage (OMV last)
 #   OMV is last because it serves NFS + MinIO S3 to everything else.
-#   The Mac is never touched.
+#   The Macs are never touched.
 # ---------------------------------------------------------------------------
 set -uo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"

@@ -128,7 +128,7 @@ in the API section.
 | Bill Cipher | `7b52b09f-113e-4481-a1d2-d643a02e4086` | CEO: fleet-wide decisions |
 | Claude Code | `97efeb2d-5b3a-4110-b893-6cbcbb29164c` | coding work (plans it, then delegates to Pi and OpenCode), reviews |
 | Andrzej | `e12b834d-5e42-491a-9cd6-f4ddef2e97f8` | homelab: cluster, GitOps, hosts, network |
-| Szarik | `b9cf4e60-2800-4686-a3c7-e38b0ed7432f` | Star Office UI, Mac-side work |
+| Szarik | `b9cf4e60-2800-4686-a3c7-e38b0ed7432f` | Star Office UI; FLUX art runs on the M1 Max through `gpu-slot.sh run` |
 | Florian | `88647850-ccf0-4b25-8216-f3708315db4e` | blog |
 | Zdzisław | `676cc93b-a08d-465f-8f59-0a564e5ff71f` | personal brand |
 | Matejko | `332563dd-7ce2-4bad-8bb9-6b61f3f7221e` | images |
