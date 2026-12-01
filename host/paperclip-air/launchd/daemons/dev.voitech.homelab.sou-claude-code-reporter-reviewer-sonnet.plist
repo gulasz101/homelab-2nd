@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  sou-claude-code-reporter-reviewer-sonnet — the Lodge reporter for Reviewer
+  Sonnet (GUL-2461, follow-up to GUL-2339/GUL-831).
+
+  Same wrapper, same reporter code, second instance: the reporter polls Paperclip
+  /live-runs with ONE agent API key and only reports runs of that key's agent, so
+  a second agent needs a second process. Everything that differs between the two
+  instances is a file path, and every one of them is set below.
+
+  A SYSTEM daemon for the same reason as the PM reporter and ADR-107: the Air is
+  headless most days, so the per-user GUI session (gui/501) does not exist and a
+  LaunchAgent would never run.
+  tests/host-tree-check.sh fails the tree if a LaunchAgent with this label appears.
+
+  The wrapper decrypts host/paperclip-air/secrets/sou-claude-code-reporter-reviewer-sonnet.sops.yaml
+  (SOPS/age) to a 0600 config for the reporter, and holds still until BOTH
+  credentials are present — so this daemon can be installed before the board has
+  minted Reviewer Sonnet's Paperclip agent key. Filling in the key needs no
+  restart: the wrapper re-reads the secret every 1800s, or kick it by hand with
+  `sudo launchctl kickstart -k system/dev.voitech.homelab.sou-claude-code-reporter-reviewer-sonnet`.
+
+  No port, so the status table in install-daemons is not the place to look:
+  the health check is bin/homelab-install-sou-reporter.sh with the agent slug
+  set to reviewer-sonnet (see its help text for the flag names).
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.voitech.homelab.sou-claude-code-reporter-reviewer-sonnet</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/usr/local/libexec/homelab/homelab-sou-claude-code-reporter.sh</string>
+	</array>
+
+	<key>UserName</key>
+	<string>paperclip</string>
+	<key>GroupName</key>
+	<string>staff</string>
+
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<!-- A dead secret must not become a spin: the wrapper waits internally,
+	     this only paces genuine crashes. -->
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>ExitTimeOut</key>
+	<integer>20</integer>
+
+	<key>WorkingDirectory</key>
+	<string>/Users/paperclip</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<!-- launchd does not guarantee HOME for a system daemon; the wrapper
+		     resolves the state dir, the age key and the reporter from it. -->
+		<key>HOME</key>
+		<string>/Users/paperclip</string>
+		<key>LANG</key>
+		<string>en_GB.UTF-8</string>
+		<!-- The three things that make this the reviewer-sonnet instance and
+		     not a copy of the PM one. -->
+		<key>SOU_NAME</key>
+		<string>sou-claude-code-reporter-reviewer-sonnet</string>
+		<key>SOU_SECRET</key>
+		<string>/Users/paperclip/Projects/homelab-2nd/host/paperclip-air/secrets/sou-claude-code-reporter-reviewer-sonnet.sops.yaml</string>
+		<key>SOU_REPORTER_CONFIG</key>
+		<string>/Users/paperclip/.config/homelab/sou-claude-code-reporter-reviewer-sonnet.json</string>
+	</dict>
+
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>/Users/paperclip/Library/Logs/homelab/sou-claude-code-reporter-reviewer-sonnet.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/paperclip/Library/Logs/homelab/sou-claude-code-reporter-reviewer-sonnet.err.log</string>
+</dict>
+</plist>
