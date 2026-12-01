@@ -264,6 +264,16 @@ spec:
           # silently dropping the thinking budget.
           allowed_openai_params:
           - reasoning_effort
+          # 2026-12-01: Ollama Cloud's DeepSeek hung (no first byte) while this
+          # route had no timeout, so LiteLLM waited its 6000 s default and the
+          # fallback chain never ran: Bill Cipher and Andrzej went silent on
+          # Mattermost. Same trap as GUL-97 below. stream_timeout = no first token
+          # in 60 s -> next hop (Hermes chat streams); timeout = hard ceiling for
+          # non-streaming agent turns with long thinking; num_retries 0 so a
+          # timeout is not repeated inside the group before the fallback.
+          stream_timeout: 60
+          timeout: 300
+          num_retries: 0
         # ── DeepSeek direct API, same model, on Wojtek's own paid key (GUL-591) ──
         # Suffix `-ds` = DeepSeek's own API (api.deepseek.com), the same
         # convention `-ollama`/`-go` already use for which subscription pays.
@@ -452,6 +462,16 @@ spec:
             # forward it (LiteLLM blocks unknown params otherwise).
           allowed_openai_params:
           - reasoning_effort
+          # 2026-12-01: Ollama Cloud's DeepSeek hung (no first byte) while this
+          # route (and the 1017 one) had no timeout, so LiteLLM waited its 6000 s default and the
+          # fallback chain never ran: Bill Cipher and Andrzej went silent on
+          # Mattermost. Same trap as GUL-97 below. stream_timeout = no first token
+          # in 60 s -> next hop (Hermes chat streams); timeout = hard ceiling for
+          # non-streaming agent turns with long thinking; num_retries 0 so a
+          # timeout is not repeated inside the group before the fallback.
+          stream_timeout: 60
+          timeout: 300
+          num_retries: 0
       - model_name: gemma4-31b-ollama
         litellm_params:
           model: openai/gemma4:31b
