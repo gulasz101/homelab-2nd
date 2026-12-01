@@ -15,7 +15,7 @@ merge` call are both observed. The positive control — a repo that does carry
 neverPaths still merges — keeps the AC from passing just because nothing merges.
 
 Stdlib only, offline, no `$HOME`/`/Users`/in-repo-absolute paths: the engine is
-loaded from this checkout, everything else is generated in-process, so the Mac
+loaded from this checkout, everything else is generated in-process, so the M1 Air
 and the GitHub runner agree.
 
     python3 agents/factory/tests/test_no_never_paths_merge.py

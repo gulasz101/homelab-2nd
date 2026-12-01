@@ -10,7 +10,7 @@ history.
 - **Incident that forced this:** `homelab/tracking/2026-10-29-windowserver-logout-outage.md` in the
   vault (WindowServer hang → direct logout → launchd unloaded every user agent → Cloudflare 502s
   for two hours, no alert).
-- **Nothing here is applied by Flux.** Flux owns the cluster; these files are installed on the Mac
+- **Nothing here is applied by Flux.** Flux owns the cluster; these files are installed on the M1 Air
   by a human running one script, on purpose (guardrail: host config stays out of the reconciler,
   but it must be reviewable and restorable).
 
@@ -153,7 +153,7 @@ sudo ./bin/homelab-install-scheduled-jobs.sh               # install + prove bot
 tail -3 ~/.hermes/logs/hermes-state-backup.log             # a dated SUCCESS line
 tail -3 ~/.hermes/logs/hermes-memory-watchdog.log          # a dated check line
 
-# 7. prove it (a human must be at the Mac for the first two)
+# 7. prove it (a human must be at the M1 Air for the first two)
 sudo ./bin/homelab-drill-session-loss.sh --kill all
 sudo ./bin/homelab-drill-session-loss.sh --session-loss --i-am-at-the-mac
 sudo ./bin/homelab-drill-session-loss.sh --reboot-attended --i-am-at-the-mac

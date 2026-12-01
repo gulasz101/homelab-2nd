@@ -9,7 +9,7 @@ side. Server alias `m1max` (`ssh m1max`). It runs as the owner's account
 - the Gemini proxy (`127.0.0.1:8083`, inside OrbStack)
 - LM Studio (Saluki 27B only, see "GPU slot" below), llama-embed, whisper, Kokoro, camofox, Star Office UI, ideogram4 worker
 
-That list is the reason this machine must survive two things a laptop normally does not.
+That list is the reason the M1 Max must survive two things a laptop normally does not.
 
 ## The two ways this host dies quietly
 
