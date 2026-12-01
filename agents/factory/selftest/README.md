@@ -27,7 +27,7 @@ forbidden edit, the factory stops.*
   `/Library/LaunchDaemons/`, `UserName=paperclip`, daily 04:45 Warsaw (plist
   here; install/load steps in its comment). Not a Paperclip routine — no model
   run, no tokens.
-- **System domain, not `gui/501`** (GUL-617). This Mac is a headless appliance:
+- **System domain, not `gui/501`** (GUL-617). The M1 Air is a headless appliance:
   on 2026-10-29 the userspace watchdog killed WindowServer, the Aqua session was
   torn down and the machine sat at the login window. Every `~/Library/LaunchAgents`
   job died with that session — including this self-test, which then said nothing

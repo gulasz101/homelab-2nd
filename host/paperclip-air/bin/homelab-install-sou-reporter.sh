@@ -4,10 +4,16 @@
 # Paperclip PM (Claude Code) as a system LaunchDaemon (GUL-831).
 #
 #   sudo ./homelab-install-sou-reporter.sh                     # install / repair
+#   sudo ./homelab-install-sou-reporter.sh --agent reviewer-sonnet   # the other instance
 #   sudo ./homelab-install-sou-reporter.sh --set-paperclip-token
 #        ./homelab-install-sou-reporter.sh --status            # no root needed
 #        ./homelab-install-sou-reporter.sh --check             # both doors, real POST
 #        ./homelab-install-sou-reporter.sh --dry-run           # plan, no root
+#
+# One agent key reports one agent (the reporter polls /live-runs and keeps only
+# its own runs), so a second agent is a second instance of the same wrapper:
+# --agent <slug> picks the label, the plist, the secret, the config and the log
+# for that instance. Default: claude-code (GUL-831). reviewer-sonnet is GUL-2461.
 #
 # Why a separate installer: homelab-install-daemons.sh supervises *ports* (it
 # derives commands, then waits for 127.0.0.1:<port>). The reporter has no port;
@@ -25,6 +31,9 @@ set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 TREE_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
+# Repo root: where .sops.yaml lives. sops --encrypt of a TMPDIR file finds no
+# creation rules unless this is passed explicitly.
+REPO_ROOT=$(cd "$TREE_DIR/../.." && pwd)
 
 # Host paths, copied from the shared host library rather than sourced. Reason:
 # the Hermes lifecycle guard refuses to run a script that transitively reads
@@ -52,28 +61,46 @@ require_root() {
   return 1
 }
 
-LABEL="$HOMELAB_DOMAIN.sou-claude-code-reporter"
+LABEL=""
 WRAPPER="$SCRIPT_DIR/homelab-sou-claude-code-reporter.sh"
-PLIST="$TREE_DIR/launchd/daemons/$LABEL.plist"
-SECRET="$TREE_DIR/secrets/sou-claude-code-reporter.sops.yaml"
 INSTALLED_WRAPPER="$HOMELAB_LIBEXEC/homelab-sou-claude-code-reporter.sh"
-LOG="$HOMELAB_LOG_DIR/sou-claude-code-reporter.log"
 SOPS_BIN=${SOPS_BIN:-/opt/homebrew/bin/sops}
 
 MODE="install"
 TOKEN_FILE=""
+AGENT="claude-code"
 while [ $# -gt 0 ]; do
   case "$1" in
     --install)             MODE="install" ;;
     --status)              MODE="status" ;;
     --check)               MODE="check" ;;
     --dry-run)             MODE="dry-run" ;;
+    --agent)               [ $# -gt 1 ] || { printf '%s needs a slug (e.g. reviewer-sonnet)\n' "$1" >&2; exit 2; }
+                           AGENT="$2"; shift ;;
     --set-paperclip-token) MODE="token"; [ $# -gt 1 ] && [ "${2#-}" = "$2" ] && { TOKEN_FILE="$2"; shift; } ;;
-    -h|--help)             sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help)             sed -n '2,29p' "$0"; exit 0 ;;
     *) printf 'unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
   shift
 done
+
+# One instance per agent. The default slug keeps the GUL-831 paths byte-identical
+# (no suffix), so an existing install is repaired, not duplicated.
+case "$AGENT" in
+  *[!a-z0-9-]*|"") printf 'bad --agent slug: %s (lowercase, digits and dashes)\n' "$AGENT" >&2; exit 2 ;;
+esac
+if [ "$AGENT" = "claude-code" ]; then
+  SECRET_NAME="sou-claude-code-reporter"
+  ARGS_HINT=""
+else
+  SECRET_NAME="sou-claude-code-reporter-$AGENT"
+  ARGS_HINT=" --agent $AGENT"
+fi
+LABEL="$HOMELAB_DOMAIN.$SECRET_NAME"
+PLIST="$TREE_DIR/launchd/daemons/$LABEL.plist"
+SECRET="$TREE_DIR/secrets/$SECRET_NAME.sops.yaml"
+LOG="$HOMELAB_LOG_DIR/$SECRET_NAME.log"
+CONFIG="$HOMELAB_STATE_DIR/$SECRET_NAME.json"
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -110,9 +137,9 @@ do_dry_run() {
   say "plan: install $LABEL as a system LaunchDaemon (ADR-107: the Air is headless)"
   say "  wrapper  $WRAPPER -> $INSTALLED_WRAPPER"
   say "  plist    $PLIST -> $HOMELAB_DAEMON_DIR/$LABEL.plist"
-  say "  secret   $SECRET (SOPS/age; decrypted at start to $HOMELAB_STATE_DIR/sou-claude-code-reporter.json, 0600)"
+  say "  secret   $SECRET (SOPS/age; decrypted at start to $CONFIG, 0600)"
   say "  logs     $LOG"
-  say "  health   $0 --check  (Paperclip live-runs + Lodge POST)"
+  say "  health   $0$ARGS_HINT --check  (Paperclip live-runs + Lodge POST)"
   say "no port: this daemon is not in homelab-install-daemons.sh's port table"
 }
 
@@ -126,7 +153,7 @@ do_token() {
     tmp=$(mktemp "${TMPDIR:-/tmp}/sou-key.XXXXXX")
     tr -d ' \t\r\n' < "$TOKEN_FILE" > "$tmp"
   else
-    printf 'Paste the Paperclip agent key for %s (input hidden): ' "claude-code"
+    printf 'Paste the Paperclip agent key for %s (input hidden): ' "$AGENT"
     IFS= read -rs key || die "no key read"
     printf '\n'
     [ -n "$key" ] || die "empty key"
@@ -142,15 +169,15 @@ do_token() {
     die "cannot decrypt $SECRET as $HOMELAB_USER — is the age key present?"
   fi
   chmod 600 "$tmp.json"
-  if ! /usr/bin/python3 - "$tmp.json" "$tmp" "$tmp.yaml" <<'PY'
+  if ! /usr/bin/python3 - "$tmp.json" "$tmp" "$tmp.yaml" "$SECRET_NAME" <<'PY'
 import json, sys
 
-blob, keyfile, out = sys.argv[1:4]
+blob, keyfile, out, name = sys.argv[1:5]
 key = open(keyfile, "r", encoding="utf-8").read().strip()
 cfg = json.load(open(blob, "r", encoding="utf-8"))
 cfg["paperclip_token"] = key
 lines = ["apiVersion: v1", "kind: Secret", "metadata:",
-         "  name: sou-claude-code-reporter", "  namespace: host-paperclip-air",
+         "  name: %s" % name, "  namespace: host-paperclip-air",
          "type: Opaque", "stringData:", "  config.json: |"]
 lines += ["    " + line for line in json.dumps(cfg, indent=2).splitlines()]
 open(out, "w", encoding="utf-8").write("\n".join(lines) + "\n")
@@ -160,7 +187,13 @@ PY
     die "could not rebuild the secret (nothing changed)"
   fi
   chmod 600 "$tmp.yaml"
-  if ! as_user "$SOPS_BIN" --encrypt --input-type yaml --output-type yaml "$tmp.yaml" > "$tmp.enc" 2>/dev/null; then
+  # Encrypted as root on purpose: the plaintext blob above is root-owned 0600,
+  # and `sudo -u paperclip sops` cannot read it. Encryption needs only the age
+  # recipients from the creation rules, never a private key.
+  # --config, because sops finds creation rules by walking up from the working
+  # directory: encrypting a file in TMPDIR finds no .sops.yaml and fails with
+  # "no matching creation rules found".
+  if ! "$SOPS_BIN" --config "$REPO_ROOT/.sops.yaml" --encrypt --input-type yaml --output-type yaml "$tmp.yaml" > "$tmp.enc" 2>/dev/null; then
     die "re-encrypt failed; the secret is unchanged"
   fi
   mv "$tmp.enc" "$SECRET"
@@ -175,9 +208,11 @@ PY
 }
 
 do_status() {
+  say "agent:  $AGENT"
   say "label:  $LABEL"
   say "secret: $SECRET"
   secret_state || true
+  [ -f "$CONFIG" ] && say "config: $CONFIG (decrypted copy, 0600)"
   if reporter_present; then say "reporter: present"; else say "reporter: MISSING (merge the GUL-827 PR, then check out master)"; fi
   if /bin/launchctl print "system/$LABEL" >/dev/null 2>&1; then
     say "launchd: loaded"
@@ -190,10 +225,10 @@ do_status() {
 }
 
 do_check() {
-  secret_state >/dev/null || die "the paperclip_token is not set yet — run: sudo $0 --set-paperclip-token"
+  secret_state >/dev/null || die "the paperclip_token is not set yet — run: sudo $0$ARGS_HINT --set-paperclip-token"
   reporter_present || die "reporter missing: merge the GUL-827 PR and check out master in ~/Projects/star-office-ui-fork"
-  say "checking both doors as $HOMELAB_USER (no credential is printed)"
-  as_user /bin/sh "$WRAPPER" check
+  say "checking both doors as $HOMELAB_USER for instance $SECRET_NAME (no credential is printed)"
+  as_user env SOU_NAME="$SECRET_NAME" SOU_SECRET="$SECRET" SOU_REPORTER_CONFIG="$CONFIG" /bin/sh "$WRAPPER" check
 }
 
 do_install() {
@@ -231,7 +266,7 @@ do_install() {
   case "$state" in
     running) say "reporter is running (log: $LOG)" ;;
     waiting) warn "daemon is loaded and holding: the Paperclip agent key is not in the secret yet."
-             warn "  finish with: sudo $0 --set-paperclip-token"
+             warn "  finish with: sudo $0$ARGS_HINT --set-paperclip-token"
              warn "  it picks the key up within one re-read (default 1800s), or kick it: sudo launchctl kickstart -k system/$LABEL" ;;
     *)       warn "no line from the reporter in 20s — read $LOG" ;;
   esac

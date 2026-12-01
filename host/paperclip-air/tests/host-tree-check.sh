@@ -162,7 +162,9 @@ fi
 # have caught the 2026-11-03 install (system domain, appliance user, HOME set,
 # its own wrapper) plus the two things that make it installable at all: the
 # encrypted host secret and the installer wired into the one-command path.
-REPORTER_LABEL="sou-claude-code-reporter"
+# Two instances since GUL-2461: one agent key reports one agent, so the PM
+# (claude-code) and Reviewer Sonnet each get a daemon, a secret and a config.
+for REPORTER_LABEL in sou-claude-code-reporter sou-claude-code-reporter-reviewer-sonnet; do
 REPORTER_PLIST="$HERE/launchd/daemons/$DOMAIN.$REPORTER_LABEL.plist"
 if [ -f "$REPORTER_PLIST" ]; then
   python3 - "$REPORTER_PLIST" "$DOMAIN.$REPORTER_LABEL" "$APPLIANCE_USER" "$APPLIANCE_HOME" <<'PY' || RC=1
@@ -196,9 +198,20 @@ if 'PATH' not in env:
     bad('EnvironmentVariables.PATH missing: launchd daemons get a minimal PATH')
 if env.get('HOME') != home:
     bad('EnvironmentVariables.HOME must be %r: the wrapper resolves the secret and the age key from it' % home)
+# A second instance (GUL-2461) is a copy of this plist; the copy-paste risk is a
+# plist that names the other instance's secret or config. Assert the pointing.
+sec, cfg = env.get('SOU_SECRET'), env.get('SOU_REPORTER_CONFIG')
+if (sec is None) != (cfg is None):
+    bad('SOU_SECRET and SOU_REPORTER_CONFIG must be set together or not at all')
+if sec is not None and os.path.basename(sec) != label.split('.')[-1] + '.sops.yaml':
+    bad('SOU_SECRET must point at secrets/%s.sops.yaml, got %r' % (label.split('.')[-1], sec))
+if cfg is not None and not cfg.startswith(home + '/.config/homelab/'):
+    bad('SOU_REPORTER_CONFIG must live under %s/.config/homelab/, got %r' % (home, cfg))
 for key in ('StandardOutPath', 'StandardErrorPath'):
     if not (p.get(key) or '').startswith(home + '/Library/Logs/homelab/'):
         bad('%s must live under %s/Library/Logs/homelab/' % (key, home))
+if not (p.get('StandardOutPath') or '').endswith(label.split('.')[-1] + '.log'):
+    bad('StandardOutPath must end with %s.log: two reporters share one log dir' % label.split('.')[-1])
 for m in problems:
     print('FAIL: %s: %s' % (os.path.basename(path), m))
 sys.exit(1 if problems else 0)
@@ -207,7 +220,7 @@ PY
   [ -e "$HERE/launchd/agents/$DOMAIN.$REPORTER_LABEL.plist" ] \
     && fail "$REPORTER_LABEL would have two supervisors (a daemon and an agent)"
 else
-  fail "missing launchd/daemons/$DOMAIN.$REPORTER_LABEL.plist (the PM's room would freeze)"
+  fail "missing launchd/daemons/$DOMAIN.$REPORTER_LABEL.plist (that agent's room would freeze)"
 fi
 
 # The host secret is encrypted, and only encrypted: stringData is what the
@@ -226,6 +239,7 @@ if [ -f "$REPORTER_SECRET" ]; then
 else
   fail "missing secrets/$REPORTER_LABEL.sops.yaml (the reporter has no credentials to read)"
 fi
+done  # REPORTER_LABEL
 
 # One command must install the whole host. A second installer that nobody calls
 # is how the reporter sat uninstalled for a day.
