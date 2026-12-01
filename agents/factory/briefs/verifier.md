@@ -62,7 +62,7 @@ the body must be inline).
    else. The document holds the evidence. This role cannot post a comment through the API
    (`POST /issues/<id>/comments` is refused by design) and the hand-off ends the run.
 3. Run the hand-off PATCH that ends the stage description, verbatim, with your own key and run id.
-   It sets the issue `in_review` with Majster as the review participant. Do not compose your own
+   It sets the issue `in_review`; the engine reads the stage on its next tick. Do not compose your own
    PATCH, do not touch `executionPolicy`, do not set `blocked`.
 
 The script decides what happens next — it opens a fix round when a blocking finding is confirmed.

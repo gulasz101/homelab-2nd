@@ -102,8 +102,8 @@ carries the verbatim document call so those refusals do not happen at all.
 **tester: 25 → 60 (GUL-1368).** 25 was also never a measurement. The `[red]` stage of GUL-1238
 (8 acceptance criteria: 8 check scripts plus the fixtures they read) hit it three times in eight
 minutes, and all three runs ended with an empty diff: one spent the cap on discovery — spec, the
-absent `agents/majster-sweep/` directory, the fixture shapes against the live board — and stopped
-before its first write; two repair runs re-read the recovery API and never reached a write either.
+live board — and stopped before its first write; two repair runs re-read the recovery API and never
+reached a write either.
 Paperclip then gave up with `unchanged_source_state_exhausted`. A red stage writes a whole test
 tree before it can report a single `FAIL`, so it gets the executor's 60. The stage briefs also say
 "generate fixtures in the check, do not commit them", which is the cheaper fix for the same run.
@@ -161,8 +161,7 @@ pi --extension <dir>/index.ts --factory-role executor
 jiti loads the TypeScript directly, no build step. During activation the copy
 lives at `~/paperclip-agents/pi/extensions/factory-guard/` — see the GUL-303
 PR description for the full procedure (it is a post-merge, separate step so
-nothing lands in `~/.pi/agent/extensions/`, which loads into every Pi process
-including Majster).
+nothing lands in `~/.pi/agent/extensions/`, which loads into every Pi process).
 
 ## Run the self-test
 

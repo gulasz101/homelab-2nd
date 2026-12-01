@@ -27,7 +27,7 @@ Two consequences worth saying out loud:
 - A fix that needs a file outside `allowedPaths` means the spec is wrong. Do not widen it yourself:
   say exactly which path and why in the comment, and hand off.
 - A check that is genuinely impossible or wrong as written is not yours to rewrite. Name the AC,
-  the command and the line, hand off, and let the script's retry loop or Majster's escalation deal
+  the command and the line, hand off, and let the engine's retry loop and the stall ladder deal
   with it.
 
 ## Your output
@@ -45,7 +45,7 @@ Two consequences worth saying out loud:
 2. Comment on the stage issue — what you changed, the commands you ran, their AC lines. Short, no
    dumps.
 3. Run the hand-off PATCH that ends the stage description, verbatim, with your own key and run id.
-   It sets the issue `in_review` with Majster as the review participant. Do not compose your own
+   It sets the issue `in_review`; the engine reads the stage on its next tick. Do not compose your own
    PATCH, do not touch `executionPolicy`, do not set `blocked`.
 
 The script moves the work: it commits, it opens the PR, it writes the ledger. Never create an

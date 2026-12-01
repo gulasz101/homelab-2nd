@@ -34,7 +34,7 @@ TID=11111111-1111-1111-1111-111111111111
 REPO="$WORK/repo"; H="$WORK/home"
 mkdir -p "$REPO/agents/instructions"/{claude-code,opencode,pi} "$REPO/agents/factory/briefs"
 cat >"$REPO/agents/factory/agents.json" <<EOF
-{"stages": {"red": {"agentId": "$TID", "name": "Tester"}, "gate": {"agentId": "x", "name": "Majster"}}}
+{"stages": {"red": {"agentId": "$TID", "name": "Tester"}, "gate": {"agentId": "x", "name": "Gate"}}}
 EOF
 v() { for a in claude-code opencode pi; do printf '%s rules %s\n' "$a" "$1" >"$REPO/agents/instructions/$a/AGENTS.md"; done
       printf 'tester brief %s\n' "$1" >"$REPO/agents/factory/briefs/tester.md"; }
@@ -47,7 +47,7 @@ LIVE_T="$H/.paperclip/instances/default/companies/$CO/agents/$TID/instructions/A
 LIVE_M="$H/.paperclip/instances/default/companies/$CO/agents/22222222-0000-0000-0000-000000000000/instructions/AGENTS.md"
 mkdir -p "$(dirname "$LIVE_T")" "$(dirname "$LIVE_M")" "$H/.hermes/profiles/bill"
 for a in claude-code opencode pi; do mkdir -p "$H/paperclip-agents/$a"; printf '%s rules v1\n' "$a" >"$H/paperclip-agents/$a/AGENTS.md"; done
-printf 'tester brief v1\n' >"$LIVE_T"; printf 'majster, not in git\n' >"$LIVE_M"
+printf 'tester brief v1\n' >"$LIVE_T"; printf 'ghost bundle, not in git\n' >"$LIVE_M"
 printf 'root soul\n' >"$H/.hermes/SOUL.md"; printf 'bill soul\n' >"$H/.hermes/profiles/bill/SOUL.md"
 printf 'old\n' >"$H/paperclip-agents/pi/AGENTS.md.bak-x"
 
@@ -58,7 +58,7 @@ LIVE_P="$H/paperclip-agents/pi/AGENTS.md"
 run; r=$?
 [ "$r" = 0 ] && grep -q 'would update .*pi/AGENTS.md.*repo version from' "$WORK/out" && ok "dry run: v1 live is 'would update' (repo version)" || fail "dry run: rc=$r $(cat "$WORK/out")"
 grep -q 'v1' "$LIVE_P" && ok "dry run changed nothing" || fail "dry run wrote"
-grep -q 'not in git .*22222222' "$WORK/out" && ok "unmanaged bundle listed as 'not in git'" || fail "Majster-like bundle not listed"
+grep -q 'not in git .*22222222' "$WORK/out" && ok "unmanaged bundle listed as 'not in git'" || fail "unmanaged bundle not listed"
 run --apply; r=$?
 [ "$r" = 0 ] && grep -q 'v2' "$LIVE_P" && grep -q 'v2' "$LIVE_T" && ok "--apply wrote v2 to external and managed bundles" || fail "--apply: rc=$r $(cat "$WORK/out")"
 ls "$LIVE_P".bak-agent-rules-* >/dev/null 2>&1 && ok "backup kept" || fail "no .bak-agent-rules-* backup"
