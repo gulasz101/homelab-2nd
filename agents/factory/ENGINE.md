@@ -180,7 +180,9 @@ A dry tick only reports `would-start`. `autoPickup: false` reads no issue list a
 ## The tick
 
 1. `STOP` file present (`FACTORY_STOP`, default `~/paperclip-agents/majster/factory/STOP`) → print
-   `stopped`, exit 0, write nothing.
+   `stopped`, exit 0, write nothing. The default sits in the Majster state directory because
+   `agents/factory/selftest/guard-selftest.sh` writes `STOP` into that same directory when it fails
+   a role, so a failing self-test and a manual stop are one file the engine reads, not two.
 2. Take `<state>/engine.lock` with `fcntl.flock(LOCK_EX | LOCK_NB)`. Held → print `busy`, exit 0.
 3. For each state file, oldest first, run one step (below). One order's error (an exception, an API
    error) is caught, printed to stderr with the order id, flagged `error` in its status line, and
@@ -220,8 +222,8 @@ A dry tick only reports `would-start`. `autoPickup: false` reads no issue list a
 **Creating a stage issue** (any stage):
 - Refuse to create it while the stage agent is `paused` or `terminated`: the order stays in its
   phase with no issue and the flag `agent-paused`; no stage issue is filed (the phase move, worktree,
-  workspace and `docs-ready` doc are already written). (The crew is paused until burn-in; this
-  makes that state visible instead of filing issues nobody runs.)
+  workspace and `docs-ready` doc are already written). The flag makes a paused or terminated agent
+  visible instead of filing issues nobody runs.
 - `POST /companies/<company>/issues` with `parentId` = work order, `projectId`,
   `projectWorkspaceId`, `assigneeAgentId` = the stage agent, `status: todo`, the work order's
   `priority`, title `[<stage>] GUL-N <title>`, with ` r<round>` after the stage name in a fix round
