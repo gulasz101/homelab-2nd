@@ -81,7 +81,7 @@ ssh openmediavault 'docker stop -t 60 minio cadvisor; sleep 3; sync; shutdown -h
 ### The script
 
 `docs/runbooks/site-shutdown.sh` does the whole sequence with logging, backup waiting, and
-down-verification (ping loops). Run it from the Mac:
+down-verification (ping loops). Run it from the M1 Air (the Hermes host):
 
 ```bash
 ~/…/site-shutdown.sh
@@ -143,12 +143,12 @@ state to restore.
 
 Out of scope for the automatic shutdown: it is a separate box and it is the LAN's DHCP/DNS gateway.
 Turning it off takes the LAN (and any WiFi it serves) down with it — which would also cut the
-SSH path to the Mac. If the router has to move too, power it down manually **after** everything
-else is dark.
+SSH path to both Macs (the M1 Air you work from and the M1 Max). If the router has to move too,
+power it down manually **after** everything else is dark.
 
-## Mac-side caveats while the rack is off
+## Caveats on the M1 Air while the rack is off
 
-- **DNS is gone.** The Mac's resolver comes from DHCP and points at Pi-hole on `homelab-2nd`
+- **DNS is gone.** The M1 Air's resolver comes from DHCP and points at Pi-hole on `homelab-2nd`
   (`192.168.1.179`). With the rack down, name resolution times out. SSH by IP still works.
   Add `1.1.1.1` as a secondary DNS on the Wi-Fi service if internet resolution is needed.
 - **The agent's primary brain is gone.** `llm.voitech.dev` is LiteLLM *inside* the cluster. The

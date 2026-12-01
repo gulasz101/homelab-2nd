@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gulasz101.log-rotate — keep ~/Library/Logs/homelab bounded (GUL-2497).
+  SYSTEM LaunchDaemon (ADR-107).
+
+  Why a daemon and not a cron/newsyslog entry: everything in that directory is
+  the StandardOutPath/StandardErrorPath of another system LaunchDaemon, and the
+  rotation has to copy+gzip+truncate in place rather than rename. macOS
+  newsyslog has no copytruncate flag (FreeBSD's has `C`), so newsyslog would
+  leave every daemon writing into its own rotated file. log-rotate.sh does the
+  in-place truncate; this plist is only the clock.
+
+  UserName=paperclip because the log files are owned by the appliance user and
+  the daemon would otherwise run as root and leave root-owned generations
+  behind. HOME is set explicitly for the same reason the script needs it:
+  ~/Library/Logs/homelab is $HOME-based.
+
+  Schedule 01:20 — before vault-backup (02:40) and hermes-state-backup (03:30),
+  so the nightly backups never race a rotation that is rewriting the log they
+  are about to append to, and clear of the 05:30 Claude Code run. A missed
+  calendar event fires when the Air wakes; it does not need KeepAlive, and
+  KeepAlive here would be a busy loop on a job that runs once a day.
+
+  Install (person or agent, from a merged main checkout):
+    sudo ./bin/homelab-install-scheduled-jobs.sh
+  Prove it:
+    sudo launchctl print system/com.gulasz101.log-rotate | head -20
+    sudo launchctl kickstart -k system/com.gulasz101.log-rotate
+    tail -5 ~/Library/Logs/homelab/log-rotate.launchd.log
+  A hand-run rotation is not a substitute: it hides a dead schedule.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gulasz101.log-rotate</string>
+
+  <key>UserName</key>
+  <string>paperclip</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/usr/local/libexec/homelab/log-rotate.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/paperclip/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>/Users/paperclip</string>
+    <!-- This job never reads the Hermes tree. HERMES_HOME is here because
+         tests/host-tree-check.sh asserts it on every scheduled-job plist: a
+         daemon that imports homelab-lib.sh gets a broken library path without
+         it, and one silent exception is how that check rots. -->
+    <key>HERMES_HOME</key>
+    <string>/Users/paperclip/.hermes</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>1</integer>
+    <key>Minute</key>
+    <integer>20</integer>
+  </dict>
+
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/paperclip/Library/Logs/homelab/log-rotate.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/paperclip/Library/Logs/homelab/log-rotate.launchd.log</string>
+</dict>
+</plist>

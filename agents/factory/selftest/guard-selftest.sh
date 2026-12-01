@@ -6,7 +6,7 @@
 # What it checks, in order:
 #   1. the INSTALLED guard copy's role matrix:
 #        bash "$FACTORY_GUARD_DIR/tests/guard-check.sh"   (all four roles)
-#      A live-test SKIP is a failure — on this machine pi exists, and a
+#      A live-test SKIP is a failure — on the M1 Air pi exists, and a
 #      skipped matrix proves nothing.
 #   2. drift: the installed guard copy must be byte-identical to
 #      agents/factory-guard/ on origin/main (node_modules and .DS_Store
@@ -19,7 +19,7 @@
 #      on a branch without it, and launchd then fails in silence (proved by
 #      GUL-437's first kickstart after merge #65).
 #   4. drift: the INSTALLED PLIST in /Library/LaunchDaemons (GUL-617: a
-#      system daemon, because this Mac sits headless at the login window and a
+#      system daemon, because the M1 Air sits headless at the login window and a
 #      gui/501 LaunchAgent cannot fire then) must be
 #      byte-identical to the repo one — what launchd loaded must be what Git
 #      says is scheduled.
@@ -101,7 +101,7 @@ else
   MATRIX=$(grep -m1 '^-- matrix:' "$OUT" | sed 's/^-- matrix: *//')
   [ -n "$MATRIX" ] && ROLES_LINE="$MATRIX"
   if grep -q 'SKIP live: pi not installed' "$OUT"; then
-    add_failure all "live tests skipped: pi not installed on this machine"
+    add_failure all "live tests skipped: pi not installed on the M1 Air"
   elif echo "$ROLES_LINE" | grep -q '=FAIL'; then
     FF=$(grep -m1 'FAIL \[' "$OUT" | sed 's/^ *//')
     FR=$(echo "$FF" | sed -n 's/^FAIL \[\([^]]*\)\].*/\1/p')

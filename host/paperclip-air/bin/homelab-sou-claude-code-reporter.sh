@@ -42,7 +42,11 @@ PYTHON_BIN=${PYTHON_BIN:-/usr/bin/python3}
 # How long to sit quiet between re-reads while a credential is missing.
 WAIT_SECONDS=${SOU_WAIT_SECONDS:-1800}
 
-log() { printf '%s sou-claude-code-reporter: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
+# Prefix for every log line. The second instance (GUL-2461) sets SOU_NAME so
+# two reporters sharing one wrapper are still tellable apart in the logs.
+NAME=${SOU_NAME:-sou-claude-code-reporter}
+
+log() { printf '%s %s: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$NAME" "$*"; }
 die() { log "FATAL: $*"; exit 2; }
 
 MODE=${1:-run}

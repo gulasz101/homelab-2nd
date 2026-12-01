@@ -570,6 +570,18 @@
         {"pod": "open-webui-redis", "label": "webui-redis"},
         {"pod": "cloudflared-litellm", "label": "litellm-tunnel"},
         {"pod": "cloudflared-openwebui", "label": "webui-tunnel"}
+      ],
+      "panels": [
+        {
+          "row": "Golden signals",
+          "type": "timeseries",
+          "title": "Model-access denials (403 key_model_access_denied)",
+          "description": "Failed LiteLLM proxy requests whose exception class is ModelAccessDeniedProxyException, per key and model. A spike right after a model-route roll is the virtual-key grant from the litellm-key-provisioner CronJob lagging the route; the LiteLLMModelAccessDenied alert reads the same series.",
+          "unit": "short",
+          "targets": [
+            {"expr": "sum by (api_key_alias, requested_model) (increase(litellm_proxy_failed_requests_metric_total{exception_class=\"ModelAccessDeniedProxyException\"}[5m]))", "legend": "{{api_key_alias}} / {{requested_model}}"}
+          ]
+        }
       ]
     },
     {

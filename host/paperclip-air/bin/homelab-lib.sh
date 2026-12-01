@@ -664,7 +664,7 @@ hermes_backup_missing() {
 # three nights in a row (2026-11-13..15) with nothing watching it.
 # vault_backup_state STATUS_FILE NOW_EPOCH [MAX_AGE_H=26]
 #   -> "ok <age_h>" | "stale <age_h> <ts>" | "missing" | "unreadable <first line>"
-vault_backup_state() {
+homelab_status_state() {
   local f="$1" now="$2" max_h="${3:-26}" line ts state epoch age_h
   [ -f "$f" ] || { printf 'missing\n'; return 0; }
   line=$(head -1 "$f" 2>/dev/null)
@@ -683,6 +683,53 @@ vault_backup_state() {
   fi
   return 0
 }
+
+# vault_backup_state STATUS_FILE NOW_EPOCH [MAX_AGE_H=26]
+vault_backup_state() { homelab_status_state "$1" "$2" "${3:-26}"; }
+
+# ---- Paperclip DB dumps: offsite copy + local retention (GUL-2498) -----------
+# Paperclip writes paperclip-<YYYYMMDD-HHMMSS>.sql.gz into
+# ~/.paperclip/instances/default/data/backups every morning (~09:33, through the
+# paperclip-pg-dump shim). Until GUL-2498 nothing shipped them off the Air: the
+# whole board — issues, comments, runs — lived on one SSD. vault-backup.sh ships
+# the newest dump nightly with the restic tag paperclip-db and writes
+# ~/.config/vault-backup/last-db-run; the watchdog checks that file at 36 h.
+# Selection and retention live here so the offline test can prove both.
+#   paperclip_db_newest DIR      -> newest paperclip-*.sql.gz (empty if none)
+paperclip_db_newest() {
+  local dir="$1"
+  [ -d "$dir" ] || return 0
+  ls -1 "$dir"/paperclip-*.sql.gz 2>/dev/null | LC_ALL=C sort -r | head -1
+  return 0
+}
+
+# paperclip_db_prune_local DIR KEEP [DRY=0]
+#   -> "deleted <path>" / "would-delete <path>" per file beyond the newest KEEP
+# Never called when the offsite copy failed: local dumps are the last resort.
+paperclip_db_prune_local() {
+  local dir="$1" keep="${2:-7}" dry="${3:-0}" n=0 f
+  [ -d "$dir" ] || return 0
+  [ "$keep" -ge 1 ] 2>/dev/null || keep=1
+  ls -1 "$dir"/paperclip-*.sql.gz 2>/dev/null | LC_ALL=C sort -r | while IFS= read -r f; do
+    n=$((n + 1))
+    [ "$n" -le "$keep" ] && continue
+    if [ "$dry" = "1" ]; then
+      printf 'would-delete %s\n' "$f"
+    elif rm -f "$f"; then
+      printf 'deleted %s\n' "$f"
+    else
+      printf 'could-not-delete %s\n' "$f"
+    fi
+  done
+  return 0
+}
+
+# paperclip_db_backup_state STATUS_FILE NOW_EPOCH [MAX_AGE_H=36]
+# last-db-run is written by the nightly 02:40 run, so a healthy file is 24 h old
+# when the next run starts; 36 h leaves 12 h of slack for one missed kick (the
+# dump itself is ~17 h old at backup time — Paperclip writes it at ~09:33 and
+# only one new dump per day exists, so that lag is inherent, not a fault).
+paperclip_db_backup_state() { homelab_status_state "$1" "$2" "${3:-36}"; }
 
 # ---- agent rule files (GUL-1572, pending ADR "agent rule files ... owned by Wojtek") ----
 # Every file that steers an agent on the Air: the Hermes personas, the Paperclip
@@ -720,5 +767,24 @@ agent_rules_changed() {
          if (!($2 in old)) print "added " $2
          else if (old[$2] != $1) print "changed " $2 }
        END { for (p in old) if (!(p in seen)) print "removed " p }' "$1" "$2" | LC_ALL=C sort
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# FLUX fence (2026-11-30 post-mortem). FLUX runs ONLY on the M1 Max, through
+# `ssh m1max '~/.local/bin/gpu-slot.sh run flux2-klein -- …'`. On this 16 GB Air
+# two FLUX loads (16.5 + 14 GB) starved watchdogd and kernel-panicked the host
+# at 15:07; Szarik had built ~/.venvs/sou-flux here itself, as its skill told it
+# to. The venv was renamed to sou-flux.DISABLED-use-m1max and the model deleted.
+# Prints one line per thing that brings FLUX back to this host; nothing = fenced.
+#   $1 = home directory to inspect. FLUX_FENCE_PGREP overrides pgrep (tests).
+flux_on_air_findings() {
+  local home="$1" d pg="${FLUX_FENCE_PGREP:-pgrep}" pids
+  [ -d "$home/.venvs/sou-flux" ] && echo "venv $home/.venvs/sou-flux"
+  for d in "$home"/.cache/huggingface/hub/models--black-forest-labs--FLUX*; do
+    [ -d "$d" ] && echo "model $d"
+  done
+  pids=$("$pg" -f '/sou-flux/bin/python' 2>/dev/null | paste -sd, - || true)
+  [ -n "$pids" ] && echo "process pid $pids (sou-flux python running on this host)"
   return 0
 }

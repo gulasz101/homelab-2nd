@@ -10,7 +10,7 @@ history.
 - **Incident that forced this:** `homelab/tracking/2026-10-29-windowserver-logout-outage.md` in the
   vault (WindowServer hang → direct logout → launchd unloaded every user agent → Cloudflare 502s
   for two hours, no alert).
-- **Nothing here is applied by Flux.** Flux owns the cluster; these files are installed on the Mac
+- **Nothing here is applied by Flux.** Flux owns the cluster; these files are installed on the M1 Air
   by a human running one script, on purpose (guardrail: host config stays out of the reconciler,
   but it must be reviewable and restorable).
 
@@ -29,6 +29,7 @@ host/paperclip-air/
 │   ├── homelab-recover-appliance.sh       # break-glass: bring back anything not serving, headless
 │   ├── homelab-drill-session-loss.sh      # the drills, and the numbers they write down
 │   ├── homelab-heartbeat.sh               # 60 s heartbeat: components, leaks, session -> k3s
+│   ├── log-rotate.sh                      # copy+gzip+truncate the launchd logs in place (GUL-2497)
 │   ├── kubectl-forward-probe.sh           # ad-hoc cluster access whose tunnel dies with the script
 │   └── homelab-appliance-watchdog.sh      # LEGACY (2026-10-29 interim); refuses to run under model A
 ├── launchd/
@@ -42,6 +43,7 @@ host/paperclip-air/
 │   │   ├── dev.voitech.homelab.voicebox-server.plist    # TTS backend for the billcipher profile, loopback 17493 (GUL-1723)
 │   │   ├── com.gulasz101.hermes-state-backup.plist      # scheduled 03:30 (ADR-107/108)
 │   │   ├── com.gulasz101.hermes-memory-watchdog.plist   # scheduled hourly (ADR-107/108)
+│   │   ├── com.gulasz101.log-rotate.plist               # scheduled daily 01:20 (GUL-2497)
 │   │   └── dev.voitech.homelab.heartbeat.plist          # every 60 s, headless (ADR-126)
 │   └── agents/                            # empty: nothing on this host may need a login any more
 ├── tests/host-tree-check.sh               # CI gate: plist shape, one owner, no secrets, plan renders
@@ -66,11 +68,43 @@ while nobody is logged in, and the Air spends most of its life with nobody logge
 |---|---|---|---|
 | Hermes state backup | `com.gulasz101.hermes-state-backup` | daily 03:30 | `hermes-state-backup.sh` |
 | Memory watchdog | `com.gulasz101.hermes-memory-watchdog` | hourly | `hermes-memory-watchdog.sh` |
+| Log rotation | `com.gulasz101.log-rotate` | daily 01:20 | `log-rotate.sh` |
 
 The scripts live here (ADR-108) because a script that exists only in `~/.hermes/scripts/` on one
 host cannot be reviewed, restored onto a replacement Air, or fixed through GitOps. `HERMES_HOME` is
 passed in the plist — the installed script is no longer inside the Hermes tree and cannot infer it
 from `$0`.
+
+## Logs: rotate in place, because launchd never reopens the file
+
+Every file under `~/Library/Logs/homelab/` is the `StandardOutPath` or `StandardErrorPath` of a
+daemon in this tree. launchd opens it **once**, `O_APPEND`, and keeps that descriptor for the life
+of the process. So the obvious rotation — rename `x.log` to `x.log.1`, let the daemon make a new
+file — does not work here: the daemon keeps writing into the inode that is now `x.log.1`. The live
+path stays empty and stops growing, the rotated file grows without limit, and `ls -lh` on the live
+file lies about it. macOS `newsyslog` has no `copytruncate` flag (FreeBSD's `C`); Darwin's conf has
+no way to say "and then empty it".
+
+`bin/log-rotate.sh` does it by hand: stream the live bytes into `x.log.0.gz`, verify the gzip reads
+back, top up with whatever was appended while gzipping (a second gzip member), shift the
+generations, then **truncate in place** with `: > x.log`. Truncating is safe with `O_APPEND`: the
+next write goes to the end of the file, which is now 0, so the same descriptor keeps logging into
+the live path. Nothing is renamed.
+
+Rotation rule: 100 MiB, or nothing written for 20 h and over 1 MiB. Seven generations (`.0.gz` …
+`.6.gz`), and empty logs are left alone rather than becoming seven empty gzip files.
+
+```bash
+./bin/log-rotate.sh --status          # size, age, generations, due?
+./bin/log-rotate.sh --dry-run         # what a run would rotate
+./bin/log-rotate.sh --self-test       # proves the semantics with an O_APPEND writer, 6 s
+sudo launchctl kickstart -k system/com.gulasz101.log-rotate   # run the real job now
+```
+
+The self-test is the check that matters: it starts a writer holding the fd across a rotation, then
+asserts the live file keeps growing and the `.0.gz` does not. A newsyslog config cannot pass that
+test on this host, which is why there is a script. It runs in CI as part of
+`tests/host-tree-check.sh`.
 
 ## Ad-hoc cluster access: a forward must die with the script that opened it
 
@@ -153,7 +187,7 @@ sudo ./bin/homelab-install-scheduled-jobs.sh               # install + prove bot
 tail -3 ~/.hermes/logs/hermes-state-backup.log             # a dated SUCCESS line
 tail -3 ~/.hermes/logs/hermes-memory-watchdog.log          # a dated check line
 
-# 7. prove it (a human must be at the Mac for the first two)
+# 7. prove it (a human must be at the M1 Air for the first two)
 sudo ./bin/homelab-drill-session-loss.sh --kill all
 sudo ./bin/homelab-drill-session-loss.sh --session-loss --i-am-at-the-mac
 sudo ./bin/homelab-drill-session-loss.sh --reboot-attended --i-am-at-the-mac

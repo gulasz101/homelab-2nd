@@ -633,13 +633,23 @@ else
   ok "factory code: never reads ~/.paperclip/auth.json (GUL-297)"
 fi
 
-# ---------- 11. start/decide/tick against a stub Paperclip ----------
-echo "== factory drives Paperclip (stub API, GUL-439) =="
-if python3 "$ROOT/agents/factory/tests/test_factory_paperclip.py" > "$TMP/pc-tests.out" 2>&1; then
-  ok "start/decide/tick: $(grep -c '^ok ' "$TMP/pc-tests.out") assertions against the stub API"
+# ---------- 11. the old Majster chain is gone (GUL-2496) ----------
+echo "== old chain deleted (GUL-2496) =="
+run $PY "$FACTORY" --help
+if grep -qwE 'start|settle|decide|tick' "$LAST_OUT"; then
+  bad "factory.py still offers the old chain subcommands"; cat "$LAST_OUT" >&2
 else
-  bad "start/decide/tick: stub API suite failed"
-  tail -40 "$TMP/pc-tests.out" >&2
+  ok "factory.py: no start/settle/decide/tick subcommand"
+fi
+if grep -qi majster "$FACTORY"; then
+  bad "factory.py still mentions Majster"
+else
+  ok "factory.py: not one Majster reference"
+fi
+if [ -e "$ROOT/agents/factory/tests/test_factory_paperclip.py" ]; then
+  bad "the stub-API suite for the deleted chain is still here"
+else
+  ok "the old chain's stub-API suite is gone"
 fi
 
 # ---------- summary ----------
