@@ -2,15 +2,15 @@
 
 This file is the law for `agents/factory/engine.py`. If the code and this file disagree, the code
 is wrong. `CONTRACT.md` still rules the stage **checks** (`lint-spec`, `check-*`, `commit`, `push`,
-`open-pr`): the engine calls them, it does not re-implement them. The old orchestration in
-`factory.py` (`start`, `decide`, `tick`) stays in place, untouched, until the burn-in (phase 6)
-passes.
+`open-pr`): the engine calls them, it does not re-implement them. Orchestration lives here and
+only here — `factory.py` is the checks the engine calls (GUL-2496).
 
 ## Why a new engine
 
-The old one uses Paperclip as its state machine: a pre-made chain of 5 `blocked` stage issues per
-work order, review stages, `executionPolicy` hand-offs, one shared checkout, and an LLM (Majster)
-that runs `decide`/`tick`. Every Paperclip trap hit it (CONTRACT.md point 9 is mostly scar tissue).
+The old one used Paperclip as its state machine: a pre-made chain of 5 `blocked` stage issues per
+work order, review stages, `executionPolicy` hand-offs, one shared checkout, and an LLM that drove
+the script. Every Paperclip trap hit it; CONTRACT.md carried most of the scar tissue until GUL-2496
+deleted that chain and its five stage briefs.
 The engine keeps its own state, creates a stage issue only when that stage starts, gives every work
 order its own git worktree, and runs from launchd with no model.
 
