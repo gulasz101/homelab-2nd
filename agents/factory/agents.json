@@ -1,6 +1,5 @@
 {
-  "_comment": "Stage agents for the Pi code factory (GUL-439, filled by GUL-440). The ids are the Tester, Builder, Reviewer and Verifier created 2026-10-28; gate belongs to Majster.",
-  "majster": "2df240b5-a5ea-4ebf-81ff-bf96758e8f80",
+  "_comment": "Stage agents for the factory (GUL-439, filled by GUL-440). The ids are the Tester, Builder, Reviewer and Verifier created 2026-10-28. The live stage config is engine.json; this file only feeds host/paperclip-air/bin/homelab-install-agent-rules.sh (which deploys the stage briefs).",
   "extension": "/Users/paperclip/paperclip-agents/pi/extensions/factory-guard/index.ts",
   "stages": {
     "red": {
@@ -22,11 +21,6 @@
       "agentId": "974c23c8-f6b1-4afa-8073-79aa352c6358",
       "name": "Verifier",
       "factoryRole": "readonly"
-    },
-    "gate": {
-      "agentId": "2df240b5-a5ea-4ebf-81ff-bf96758e8f80",
-      "name": "Majster",
-      "factoryRole": null
     }
   }
 }
