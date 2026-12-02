@@ -1,0 +1,36 @@
+# Gemini API key from Wojtek's AI Studio / Pro subscription (GUL-2579).
+# Used to test image generation (nano banana) outside the web2api bridge.
+# Not consumed by any Deployment yet: reference it when a workload needs it.
+# Read it with:  sops -d infrastructure/ai/gemini-api-key.sops.yaml
+apiVersion: v1
+kind: Secret
+metadata:
+    name: gemini-api-key
+    namespace: llm-hub
+type: Opaque
+stringData:
+    GEMINI_API_KEY: ENC[AES256_GCM,data:XEpgCi/s4hlVPvE/VJ8lIFa6+BokomCoIQ4yDkbwLApX3uXhYKX/CZyqInsH0bqNmToq1bg=,iv:7huAxF7ov69/BOuqacB7HFzMl4iTrkyWmTkyUa+Ng2s=,tag:K6B6RbZrX7gUC4jTCDCgtg==,type:str]
+sops:
+    age:
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSAxTm5zMThkQ3pmMnRQUVhu
+            RTRUNFE2Vkt0UzZsTmI3bWpNa1JaVDh0TTNvCkF2ai85a2tzaEtkd3FBcGd5N1Aw
+            UkpqOWVhdHNTeWFZcG4wOFV6QVRyWnMKLS0tIFhYWWxpbmZTV0t5anUwZVBhVHln
+            dXRwWExTQ1dQaDl2aHVBV3duMmQ0UUUKNECxO9poj7M5oP/4f8eDJrQDUx4ezZ6i
+            ogzAz3aU+NzqkOLZRRvklBRpUCSyrodkNrGawCroF62k6byNZXayBw==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age195fednlfd8q35tvyvf7umlseu4ez37k2m2d0wjawmje6nr9kzgyquhau9s
+        - enc: |
+            -----BEGIN AGE ENCRYPTED FILE-----
+            YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBKaEVzSmM1clJoQmVDeEpM
+            ak1RSUQ5Mi8rMHFlTlI1RlZrN2w5NythVjFnCnBYQlYvWTZXa2pxVm45U2tjdFdD
+            a3loOGhiZC9Xc3Jra0ZjQ1d5QkVSd2cKLS0tIGJ6eUxGUmtLbWNIeDJTT3dncDIz
+            ZFNaajh6bGNnMUh4aTVNaW91dnh6K2sKCC63QOT6oWE1s4XimVDmbEpq2eN7Ff8I
+            RVcBROAd741KD1OmDBtHRtzIpdM603zXMhLJoFBWruXMgjPh0NAtSA==
+            -----END AGE ENCRYPTED FILE-----
+          recipient: age1mt6y86q9lhrmky0c0j7xwvacfzpep3w6e7z8zsrr22jj2u49gs6s59h7w2
+    encrypted_regex: ^(data|stringData)$
+    lastmodified: "2026-12-02T18:10:33Z"
+    mac: ENC[AES256_GCM,data:H5L1g+U0htpj6KpP+4jXkV0Ntz/nuMNBk7UJm5qtoP3F/Vc7bmHX50tK3PIUF86Fbs7QV1U+fspDiHDcrehKB5zPdlCkIU/Ax5/NvmopHSoAr/gC3IhDY0y//NkK6Vkb9LS/oHivX8x76UEdbYMS5aKnqjXaTX+bxr3Ss/q9bZc=,iv:G9gVCMi9kHeG/VDP+kCYXW47Y/a3Hi7PVY5H4YqX09A=,tag:pG8W7Q0WMf2ZR4BpD7KGsA==,type:str]
+    version: 3.13.3

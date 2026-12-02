@@ -37,7 +37,10 @@
 #         (throughput), otelcol_exporter_send_failed (failures) and
 #         otelcol_exporter_queue_size (queue fill).
 #   AC-4: re-rendering still reproduces every generated file: exactly one
-#         copy of the generator, `--list` agrees with the manifest, and a render
+#         copy of the generator in the repo's own content (tracked files plus
+#         untracked-but-not-ignored ones: gitignored harness trees such as
+#         `.paperclip-runtime/detached-repositories/` are a full clone per run
+#         and are not the repo), `--list` agrees with the manifest, and a render
 #         into a temporary directory is byte-for-byte identical to every
 #         dashboard ConfigMap in the repo.
 #
@@ -88,7 +91,7 @@ RAW_UID_LITERALS = ("PBFA97CFB590B2093", "P8E80F9AEF21F6940")
 VARIABLE_UID = re.compile(r"^\$\{[A-Za-z0-9_:]+\}$")
 ALLOWED_LITERAL_UIDS = ("-- Mixed --",)
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache",
-             ".paperclip-repositories"}
+             ".paperclip-runtime", ".paperclip-repositories"}
 TEST_SEGMENTS = {"tests", "test", "fixtures"}
 # Metric families verified against the live Prometheus (GUL-1597): the collector
 # is scraped on :8888 and its counters carry no Prometheus `_total` suffix.
@@ -581,13 +584,48 @@ def ac3():
 # --------------------------------------------------------------------------
 # AC-4 — re-rendering reproduces every generated file
 # --------------------------------------------------------------------------
+def repo_content_files():
+    """Paths that are the repo's own content: tracked files, plus untracked files
+    git does not ignore.
+
+    Deliberately not a filesystem walk. Paperclip hands a run a checkout with a
+    gitignored `.paperclip-runtime/` holding a full clone per detached
+    repository, so a walk from the repo root counted 27 generators on the Air
+    while the same commit counted one in CI (GUL-2573) — every agent got a red
+    gate it did not cause. Gitignored trees are harness and tooling artefacts,
+    not repo content, and no walk can tell them apart. This list still carries a
+    file a Builder has just written but not committed, which is exactly when a
+    second copy appears.
+    """
+    try:
+        proc = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                               "--exclude-standard"],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              cwd=os.getcwd())
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    return [path for path in proc.stdout.decode("utf-8", "replace").split("\0") if path]
+
+
 def generator_copies():
-    found = []
-    for dirpath, dirnames, filenames in os.walk(os.getcwd()):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        if os.path.basename(GENERATOR) in filenames:
-            found.append(os.path.relpath(os.path.join(dirpath, os.path.basename(GENERATOR))))
-    return sorted(path.replace(os.sep, "/") for path in found)
+    name = os.path.basename(GENERATOR)
+    paths = repo_content_files()
+    if paths is None:
+        # No usable git checkout (an export, a tarball): walk, but drop the
+        # harness directories by name since .gitignore is unavailable here.
+        sys.stderr.write("dashboard-standard-check: no git checkout, walking the "
+                         "tree for %s\n" % name)
+        paths = []
+        for dirpath, dirnames, filenames in os.walk(os.getcwd()):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            paths.extend(os.path.join(dirpath, filename) for filename in filenames
+                         if filename == name)
+    # git prints repo-relative paths already; relpath normalises the walk's
+    # absolute ones so both branches report the same shape.
+    return sorted(os.path.relpath(path).replace(os.sep, "/") for path in paths
+                  if os.path.basename(path) == name and os.path.isfile(path))
 
 
 def ac4():
