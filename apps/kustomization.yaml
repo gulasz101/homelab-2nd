@@ -50,6 +50,9 @@ resources:
   - voice/voice-dashboard-configmap.yaml
   # LLM hub namespace
   - llm-hub/namespace.yaml
+  # Wojtek's Gemini API key from his AI Studio / Pro subscription (GUL-2579).
+  # Not referenced by any workload yet; drop the reference here when it is.
+  - llm-hub/gemini-api-key.sops.yaml
   # SOPS-encrypted secrets
   - llm-hub/litellm-db-credentials.sops.yaml
   - llm-hub/openwebui-db-credentials.sops.yaml
