@@ -232,6 +232,9 @@ register "preflight-gate-test" "bash apps/zigbee/tests/preflight-gate-test.sh" \
 register "nodered-cred-job-test" \
   "python3 apps/zigbee/tests/test-nodered-cred-job.py apps/zigbee/nodered-mqtt-credential-job.yaml" \
   "apps/zigbee/tests/test-nodered-cred-job.py"
+register "gemini-guard-escalation" \
+  "python3 host/m1max/tests/gemini-guard-escalation-check.py" \
+  "host/m1max/tests/gemini-guard-escalation-check.py"
 register "agent-session-archive-unittests" \
   "python3 -m unittest discover -s scripts/agent-session-archive/tests -v" \
   "scripts/agent-session-archive/tests"
