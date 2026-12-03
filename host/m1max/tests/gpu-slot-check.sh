@@ -20,6 +20,9 @@
 #  13. run: waits while an image-studio job (begin/end, no lock) holds the slot
 #  14. run: a stale job lock (dead owner) is cleared
 #  15. run: end still runs when the job is killed
+#      (the fake launchctl keeps a 2 s teardown window after bootout, in which
+#      bootstrap fails with 5 like the real one, so every end/use/release here
+#      also proves the retry)
 #  16. llama-chat.sh: default model with its mmproj, resident file wins,
 #      a missing model exits 78 (launchd does not crash-loop on success codes)
 #
@@ -50,8 +53,13 @@ trap 'rm -rf "$WORK"' EXIT
 cat >"$WORK/launchctl" <<'FAKE'
 #!/bin/bash
 S="$FAKE_STATE"; touch "$S"
+# Like launchd, bootout returns at once but the job lingers for a moment
+# ($S.teardown): print still finds it, and bootstrap fails with 5.
+if [ -f "$S.teardown" ] && [ $(( $(date +%s) - $(cat "$S.teardown") )) -ge 2 ]; then rm -f "$S.teardown"; fi
 case "$1" in
+  print) { grep -q . "$S" || [ -f "$S.teardown" ]; } && exit 0; exit 113 ;;
   bootstrap)
+    [ -f "$S.teardown" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
     ( set -o noclobber; : >"$S.booting" ) 2>/dev/null || exit 37
     if grep -q . "$S"; then rm -f "$S.booting"; exit 37; fi
     sleep 1
@@ -60,7 +68,7 @@ case "$1" in
     echo "${a:-${k:-$GPU_SLOT_MODEL_KEY}} idle" >>"$S"; rm -f "$S.booting"
     echo "load" >>"$S.calls" ;;
   kickstart) exit 113 ;;
-  bootout) : >"$S"; echo "unload" >>"$S.calls" ;;
+  bootout) grep -q . "$S" && date +%s >"$S.teardown"; : >"$S"; echo "unload" >>"$S.calls" ;;
 esac
 FAKE
 cat >"$WORK/curl" <<'FAKE'

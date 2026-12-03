@@ -150,6 +150,11 @@ marker_is_live() {
   return 1
 }
 
+# LOCK_HELD lets the EXIT trap of `run` give the lock back when the job is
+# killed while begin is still stopping the server: otherwise its own `end`
+# waits up to 5 minutes for a lock nobody will release (GUL-2643, found by
+# the test once a stop started taking ~2 s instead of milliseconds).
+LOCK_HELD=0
 take_load_lock() {
   local waited=0
   while ! mkdir "$LOAD_LOCK" 2>/dev/null; do
@@ -164,9 +169,10 @@ take_load_lock() {
     sleep 1
     waited=$((waited + 1))
   done
+  LOCK_HELD=1
   return 0
 }
-drop_load_lock() { rmdir "$LOAD_LOCK" 2>/dev/null; return 0; }
+drop_load_lock() { LOCK_HELD=0; rmdir "$LOAD_LOCK" 2>/dev/null; return 0; }
 
 # Waits until model_status is (not) empty, up to $2 seconds.
 wait_status() {
@@ -188,10 +194,22 @@ load_model() {
     return 0
   fi
   log "loading $MODEL_KEY as $IDENTIFIER (ctx $CONTEXT, parallel $PARALLEL)"
-  # bootstrap fails when the label is already in launchd (e.g. crash-looping):
-  # then kickstart it instead.
-  "$LAUNCHCTL" bootstrap "$LAUNCH_DOMAIN" "$LLAMA_PLIST" >/dev/null 2>&1 \
-    || "$LAUNCHCTL" kickstart "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1
+  # bootstrap fails with "5: Input/output error" for a moment after a bootout
+  # (launchd is still tearing the old job down; measured 2026-12-03), so retry.
+  # When the label is already loaded (e.g. crash-looping), kickstart it instead.
+  local tries=0
+  until "$LAUNCHCTL" bootstrap "$LAUNCH_DOMAIN" "$LLAMA_PLIST" >/dev/null 2>&1; do
+    if "$LAUNCHCTL" print "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1; then
+      "$LAUNCHCTL" kickstart "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1
+      break
+    fi
+    tries=$((tries + 1))
+    if [ "$tries" -ge 20 ]; then
+      log "FAIL launchctl bootstrap kept failing ($tries tries)"
+      break
+    fi
+    sleep 1
+  done
   wait_status up "$LOAD_WAIT_SECS"
   local rc=$?
   drop_load_lock
@@ -207,7 +225,13 @@ unload_model() {
   take_load_lock || { log "FAIL could not take the load lock"; return 1; }
   "$LAUNCHCTL" bootout "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1
   wait_status down 30
-  local rc=$?
+  local rc=$? waited=0
+  # bootout returns before launchd has dropped the job; wait for that too, so
+  # the next bootstrap does not hit the teardown window.
+  while "$LAUNCHCTL" print "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1 && [ "$waited" -lt 30 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
   drop_load_lock
   if [ "$rc" -ne 0 ]; then
     log "FAIL llama-server still answers on $LLAMA_URL after bootout"
@@ -362,7 +386,7 @@ cmd_run() {
   # the slot until the job finished on its own. The signal goes to the job too.
   trap '[ -n "${RUN_CHILD:-}" ] && kill -TERM "$RUN_CHILD" 2>/dev/null; exit 130' INT
   trap '[ -n "${RUN_CHILD:-}" ] && kill -TERM "$RUN_CHILD" 2>/dev/null; exit 143' TERM HUP
-  trap '[ -n "${RUN_HB:-}" ] && kill "$RUN_HB" 2>/dev/null; cmd_end; rm -rf "$JOB_LOCK"' EXIT
+  trap '[ -n "${RUN_HB:-}" ] && kill "$RUN_HB" 2>/dev/null; [ "$LOCK_HELD" = 1 ] && drop_load_lock; cmd_end; rm -rf "$JOB_LOCK"' EXIT
   GPU_SLOT_OWNER_PID=$$ cmd_begin "$engine"
   # Heartbeat: re-stamp the marker so a job longer than GPU_SLOT_MAX_SECS
   # is not mistaken for a stale one by the keeper.
