@@ -162,8 +162,18 @@ spec:
         # The October rejection of Ollama Cloud (rate limits, H2-284) is why
         # `beam-ollama` now has a fallback in apps/llm-hub: on a 429 the router
         # hops to `auto-freellmapi`, which is exactly the old lane.
+        # GUL-2643 (2026-12-03, owner ruling): retain leaves beam-ollama for
+        # `deepseek-v4.1-flash-go` (OpenCode Go). In the 24 h before, beam failed
+        # 575 of 1,891 retain calls (30%; 566 of them answered with a tool call
+        # and no content) and averaged 146 s. Replay of 15 real logged retain
+        # prompts through Hindsight's own client from this pod: 15/15 valid,
+        # 5.8-80 s (most 13-33 s), ~1.8k output tokens, fact counts in line with
+        # beam's, and the 4 prompts beam had failed answered fine. Fallback is
+        # the existing `deepseek-v4.1-flash-go -> deepseek-v4.1-flash-ollama` and
+        # stops at Ollama Cloud: no paid DeepSeek API (owner ruling). The key's
+        # model list already holds the route (key provisioner DESIRED_MODELS).
         HINDSIGHT_API_RETAIN_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1
-        HINDSIGHT_API_RETAIN_LLM_MODEL: beam-ollama
+        HINDSIGHT_API_RETAIN_LLM_MODEL: deepseek-v4.1-flash-go
         HINDSIGHT_API_CONSOLIDATION_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1
         HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: beam-ollama
         # GUL-263 (2026-10-27): reflect and the background mental-model refresh
