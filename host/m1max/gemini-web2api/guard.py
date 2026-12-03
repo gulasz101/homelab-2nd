@@ -162,6 +162,111 @@ def speak(msgs, st, key, state, text, remind_after=REMIND_AFTER):
     st[key + "_at"] = now
 
 
+# ------------------------------------------------- GUL-2577: escalate once, do not nag every tick
+
+NAG_EVERY = 24 * 3600           # a fault that STAYS broken re-nags once a day, with its age
+ESCALATE_EVERY = 7 * 24 * 3600  # ... and goes back to the board only after a week
+ESCALATE = "ESCALATE "          # machine marker: the Air wrapper strips it and files one issue
+
+
+def hms(seconds):
+    """'13 d 4 h' / '4 h 21 min' — an outage age a human can read at a glance."""
+    seconds = max(0, int(seconds))
+    days, rem = divmod(seconds, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins = rem // 60
+    if days:
+        return "%d d %d h" % (days, hours)
+    if hours:
+        return "%d h %d min" % (hours, mins)
+    return "%d min" % mins
+
+
+def raise_fault(msgs, st, cls, first_text, repeat_text, action):
+    """The only way to report a fault that can stay broken for days.
+
+    GUL-2577: this guard once posted the same sentence into Mattermost every 30 min for 13 days
+    and nobody moved — an alert whose wording never changes is furniture. So: say it once,
+    escalate once (a marker the Air wrapper turns into ONE Paperclip issue naming the owner
+    action), then stay quiet and re-nag at most daily with the age and what it blocks.
+    `st["faults"][cls]` is the cross-run record; clear_fault() ends it.
+    """
+    now = int(time.time())
+    faults = st.setdefault("faults", {})
+    rec = faults.get(cls)
+    if not rec:
+        faults[cls] = {"since": now, "spoken_at": now, "escalated_at": now}
+        msgs.append(first_text)
+        msgs.append("%s%s | %s | %s" % (ESCALATE, cls, action, first_text))
+        return "first"
+    rec["last_seen"] = now
+    if now - int(rec.get("spoken_at") or now) < NAG_EVERY:
+        return None
+    rec["spoken_at"] = now
+    msgs.append(repeat_text % {"age": hms(now - int(rec.get("since") or now))})
+    if now - int(rec.get("escalated_at") or 0) >= ESCALATE_EVERY:
+        rec["escalated_at"] = now
+        msgs.append("%s%s | %s | %s" % (ESCALATE, cls, action, first_text))
+    return "repeat"
+
+
+def clear_fault(st, *classes):
+    """Healthy again: forget the fault so the next occurrence speaks and escalates as new."""
+    faults = st.get("faults") or {}
+    for cls in classes:
+        faults.pop(cls, None)
+
+
+def firefox_up():
+    """Is Firefox running here? A Firefox left open on the same login is the rotator that killed
+    the last session: two rotators on one __Secure-1PSIDTS revoke it. (The tab set itself lives in
+    a mozLz4 blob and there is no lz4 module on this host, so the browser+jar pair is the test:
+    if the jar has a __Secure-1PSID, it IS one of Firefox's sessions.)"""
+    override = os.environ.get("GUARD_FIREFOX")          # test seam: CI has no Firefox of its own
+    if override is not None:
+        return override not in ("", "0", "no", "false")
+    try:
+        return subprocess.run(["/usr/bin/pgrep", "-f", "MacOS/firefox"],
+                              capture_output=True, text=True, timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
+def check_verdict(body):
+    """Classify a failed /check. The proxy answers {"ok":false,"detail":"cookie 无效：被重定向到
+    登录页"} when Google redirects to the login page: that cookie is SIGNED OUT, not untrusted.
+    The difference decides the message — "log in again" vs "the pool is broken"."""
+    try:
+        detail = str(json.loads(body).get("detail") or "")
+    except Exception:
+        detail = str(body or "")
+    low = detail.lower()
+    if "登录页" in detail or "redirected to" in low or "login page" in low or "sign in" in low:
+        return "signed_out"
+    return "rejected"
+
+
+def dead_jar_fault(msgs, st, firefox):
+    """The harvested jar has a login for Google, but Google answers /check with a login redirect."""
+    action = ("on m1max: open Firefox, sign in to gemini.google.com, wait for the Gemini page to "
+              "load, then QUIT Firefox")
+    first = ("🛑 gemini-web2api: the Firefox cookie on m1max is SIGNED OUT, not untrusted — Google "
+             "answers /check with a redirect to the login page, so there is nothing to re-import "
+             "and the pool is empty. Paid models (4 Argon, 3.1 Pro, 3.8 Flash) are unavailable; "
+             "clients silently get anonymous 3.5 Flash-Lite. Owner action: %s." % action)
+    if firefox:
+        first = ("🛑 gemini-web2api: Firefox running with a live Gemini tab on m1max — quit it "
+                 "after the import or Google will revoke the session. Right now that cookie is "
+                 "SIGNED OUT (Google answers /check with a login redirect), so the pool is empty "
+                 "and no paid model (4 Argon, 3.1 Pro, 3.8 Flash) can be served. Owner action: "
+                 "%s." % action)
+    repeat = ("🛑 gemini-web2api: the Gemini login on m1max has been signed out for %(age)s. "
+              "Nothing self-heals this: the guard no longer spends a /check on a jar it already "
+              "proved dead, and no paid model (4 Argon, 3.1 Pro, 3.8 Flash) can be served until "
+              "someone signs in again. Owner action: " + action + ".")
+    return raise_fault(msgs, st, "dead-jar", first, repeat, action)
+
+
 def note_entitlement(st, paid_now, now, was_degraded):
     """Track how long the paid tier has been degraded, CUMULATIVELY.
 
@@ -868,6 +973,10 @@ def main():
     if skipped:
         st["import_skipped_reason"] = skipped
     do_import = False
+    # GUL-2577: the session-killer fault ends the moment the browser is gone. No path below will
+    # tell us, so settle it here — otherwise a stale firefox-live-jar record keeps re-nagging.
+    if not firefox_up():
+        clear_fault(st, "firefox-live-jar")
     if need_import:
         ck = harvest_firefox()
         if not ck:
@@ -901,9 +1010,21 @@ def main():
     elif do_import:
         st.pop("import_hold", None)
         if why == "pool-empty":
-            msgs.append("🔁 gemini-web2api: the cookie pool is empty (no enabled account) but the "
-                        "Firefox login has not changed — re-importing the same session. A dead "
-                        "pool is never a reason to wait.")
+            # GUL-2577: this used to be an unconditional append, so a dead jar posted the same
+            # sentence into chat every 30 min for 13 days. It is now a note, not an escalation:
+            # the escalation belongs to the verdict below ("dead-jar"), which names the owner
+            # action and does not fire twice for the same root cause.
+            speak(msgs, st, "pool_empty", "empty",
+                  "🔁 gemini-web2api: the cookie pool is empty (no enabled account) but the "
+                  "Firefox login has not changed — re-checking the same session.")
+        if st.get("dead_jar_hash") == h:
+            # GUL-2577 item 3: /check already proved THIS jar signed out. Re-posting it costs a
+            # Google round-trip and can only return the same verdict, so stop harvesting a jar
+            # known dead — the browser login is the only thing that can change the answer.
+            dead_jar_fault(msgs, st, firefox_up())
+            write_state(st)
+            print("\n".join(m for m in msgs if m))
+            return
         # 1) add the candidate FIRST — never drop a working cookie before the new one proves itself
         st_code, body = api("/admin/api/cookies", tok, "POST",
                             {"label": "wojtek-ai-pro", "cookie": ck,
@@ -930,6 +1051,15 @@ def main():
         if not ok:
             # 2a) candidate is dead — remove it, keep whatever was already working
             api("/admin/api/cookies/%s" % new_id, tok, "DELETE")
+            if check_verdict(cbody) == "signed_out":
+                # GUL-2577: a login redirect is a SIGNED-OUT session, not a broken pool. Record the
+                # jar so the next ticks skip the /check entirely, and name the browser login.
+                st["dead_jar_hash"] = h
+                st["dead_jar_at"] = int(time.time())
+                dead_jar_fault(msgs, st, firefox_up())
+                write_state(st)
+                print("\n".join(m for m in msgs if m))
+                return
             speak(msgs, st, "rejected_hash", h,
                   "⚠️ gemini-web2api guard: the Firefox cookie is present but NOT a valid login "
                   "(browser session expired). Paid models unavailable — open Firefox, visit "
@@ -954,6 +1084,24 @@ def main():
             st.pop("import_skipped_reason", None)
             msgs.append("✅ gemini-web2api: fresh cookie imported and validated"
                         + (" (retired %d stale entry/ies)." % len(old) if old else "."))
+            # healthy again: end the faults this import just fixed, so a repeat escalates as new
+            clear_fault(st, "dead-jar", "pool-empty", "rejected")
+            st.pop("dead_jar_hash", None)
+            st.pop("dead_jar_at", None)
+            if firefox_up():
+                # GUL-2577 item 2: the import worked, but a Firefox left open on the same login
+                # rotates __Secure-1PSIDTS alongside the proxy and revokes what we just imported.
+                raise_fault(msgs, st, "firefox-live-jar",
+                      "⚠️ gemini-web2api: Firefox running with a live Gemini tab on m1max — quit "
+                      "it after the import or Google will revoke the session. The cookie was just "
+                      "validated, but the browser is rotating the same __Secure-1PSIDTS the proxy "
+                      "now uses, and that is what killed the last session.",
+                      "⚠️ gemini-web2api: Firefox has been left running with a live Gemini tab on "
+                      "m1max for %(age)s since the import. The session survives only until Google "
+                      "sees the two rotators disagree — every paid model (4 Argon, 3.1 Pro, 3.8 "
+                      "Flash) dies with it. Owner action: quit Firefox on m1max and leave it shut; "
+                      "the proxy is the only rotator.",
+                      "quit Firefox on m1max and leave it shut")
 
     # canary: what did the server ACTUALLY serve? (the only trustworthy identity signal)
     # Skip it when the pool has no valid cookie — with no login the proxy correctly refuses
