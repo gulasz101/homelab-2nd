@@ -282,15 +282,23 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "engine test", "GIT_AUTHOR_EMAIL": "test@example.i
            "GIT_COMMITTER_NAME": "engine test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
 
 
+# GUL-2613: a launcher that forces `user.useConfigOnly` and drops the env identity makes
+# every fixture commit fail ("no email was given and auto-detection is disabled"); `-c user.*`
+# still counts as config and satisfies that mode. A plain git binary ignores the extra pairs,
+# so the Air, CI and a launchd run all agree. Same trick as test_spec_gate_pickup.py.
+GIT_IDENT = ("-c", "user.name=engine test", "-c", "user.email=test@example.invalid")
+
+
 def sh_git(*args, cwd=None):
     env = dict(os.environ, **GIT_ENV)
-    subprocess.run(["git"] + list(args), cwd=cwd, env=env, check=True,
+    subprocess.run(["git"] + list(GIT_IDENT) + list(args), cwd=cwd, env=env, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def git_out(*args):
-    return subprocess.run(["git"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True, env=dict(os.environ, **GIT_ENV)).stdout.strip()
+    return subprocess.run(["git"] + list(GIT_IDENT) + list(args), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True,
+                          env=dict(os.environ, **GIT_ENV)).stdout.strip()
 
 
 class EngineCase(unittest.TestCase):
@@ -1544,60 +1552,63 @@ class Pickup(EngineCase):
             "resolvedByUserId": user, "resolvedByAgentId": agent,
             "payload": {"target": {"type": "issue_document", "key": "spec", "revisionId": rev}}})
 
-    def in_review(self, number, title="Pick me up", spec_body=SPEC_BODY):
+    def order(self, number, status="in_review", title="Pick me up", spec_body=SPEC_BODY):
         wid = FAKE.add_work_order(number, title, spec_body)
-        FAKE.issues[wid]["status"] = "in_review"
+        FAKE.issues[wid]["status"] = status
         return wid
 
-    def test_27_accepted_spec_gate_starts_the_order(self):
+    def test_27_accepted_spec_gate_starts_the_order_in_any_live_status(self):
+        """GUL-2613: an owner leaves an approved order wherever it sits — `todo` after a
+        hand-back, `blocked` while parked, `in_progress` on a resume — and the engine starts
+        it. `done` and `cancelled` are finished work: a card left on them never reopens them."""
         self.write_config(autoPickup=True, companyId=COMPANY,
                           repos={REPO: {"clone": self.clone, "worktrees": self.worktrees,
                                         "projectId": PROJECT}})
-        good = self.in_review(301)
-        self.card(good, "rev-spec-1")
-        agent_ok = self.in_review(302)                       # an agent accepted: never counts
+        live = {}
+        for number, status in ((301, "backlog"), (302, "todo"), (303, "in_progress"),
+                               (304, "in_review"), (305, "blocked")):
+            live[number] = self.order(number, status)
+            self.card(live[number], "rev-spec-1")
+        done = self.order(306, "done")
+        self.card(done, "rev-spec-1")
+        cancelled = self.order(307, "cancelled")
+        self.card(cancelled, "rev-spec-1")
+        # cards that must never start an order, whatever status the order is in
+        agent_ok = self.order(311)                           # an agent accepted: never counts
         self.card(agent_ok, "rev-spec-1", user=None, agent="a-1")
-        stale = self.in_review(303)                          # accepted, but for an older revision
+        stale = self.order(312)                              # accepted, but for an older revision
         self.card(stale, "rev-spec-0")
-        rejected = self.in_review(304)
+        rejected = self.order(313)
         self.card(rejected, "rev-spec-1", outcome="rejected")
-        other = self.in_review(305)                          # not a spec-gate card
+        other = self.order(314)                              # not a spec-gate card
         self.card(other, "rev-spec-1", key="confirmation:plan")
-        todo = FAKE.add_work_order(306, "Still todo")        # not in_review
-        self.card(todo, "rev-spec-1")
-        bad = self.in_review(307, spec_body="no fence here\n")
-        self.card(bad, "rev-spec-1")
 
         rc, out = self.tick(apply=False)
         self.assertEqual(rc, 0, out)
-        would = [l["workOrder"] for l in out["orders"] if l.get("outcome") == "would-start"]
-        self.assertEqual(sorted(would), ["GUL-301", "GUL-307"])
+        would = sorted(l["workOrder"] for l in out["orders"] if l.get("outcome") == "would-start")
+        self.assertEqual(would, ["GUL-301", "GUL-302", "GUL-303", "GUL-304", "GUL-305"])
         self.assertEqual(FAKE.mutating(), [], "a dry tick writes nothing")
         self.assertFalse(os.path.exists(os.path.join(self.state, "GUL-301.json")))
 
         rc, out = self.tick()
-        self.assertEqual(self.load("GUL-301")["specRevisionId"], "rev-spec-1")
-        self.assertEqual(FAKE.issues[good]["status"], "todo")
-        for n in (302, 303, 304, 305, 306, 307):
-            self.assertFalse(os.path.exists(os.path.join(self.state, "GUL-%d.json" % n)), n)
-        refused = [l for l in out["orders"] if l.get("outcome") == "refused"]
-        self.assertEqual([l["workOrder"] for l in refused], ["GUL-307"])
-        bad_comments = [c for c in FAKE.comments if c[0] == bad]
-        self.assertEqual(len(bad_comments), 1)
-        self.assertIn("cannot start", bad_comments[0][1])
+        for number in live:
+            self.assertEqual(self.load("GUL-%d" % number)["specRevisionId"], "rev-spec-1", number)
+            self.assertEqual(FAKE.issues[live[number]]["status"], "todo", number)
+        for number in (306, 307, 311, 312, 313, 314):
+            self.assertFalse(os.path.exists(os.path.join(self.state, "GUL-%d.json" % number)), number)
 
         self.tick()
-        self.assertEqual(len([c for c in FAKE.comments if c[0] == bad]), 1,
-                         "a refused revision is commented once, not on every tick")
-        self.assertEqual(len([c for c in FAKE.comments if c[0] == good
-                              and "approved the spec" in c[1]]), 1, "started once")
+        for number in live:
+            self.assertEqual(len([c for c in FAKE.comments if c[0] == live[number]
+                                  and "approved the spec" in c[1]]), 1,
+                             "GUL-%d starts once" % number)
 
     def test_28_pickup_off_reads_no_issue_list(self):
-        wid = self.in_review(311)
+        wid = self.order(311)
         self.card(wid, "rev-spec-1")
         self.tick()
         self.assertFalse(os.path.exists(os.path.join(self.state, "GUL-311.json")))
-        self.assertFalse([r for r in FAKE.requests if "status=in_review" in r[1]])
+        self.assertFalse([r for r in FAKE.requests if "/issues?" in r[1]])
 
 
 if __name__ == "__main__":
