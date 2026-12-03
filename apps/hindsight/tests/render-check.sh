@@ -479,7 +479,7 @@ for kv in \
   'HINDSIGHT_API_LLM_MODEL: auto' \
   'HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: beam-ollama' \
   'HINDSIGHT_API_CONSOLIDATION_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
-  'HINDSIGHT_API_RETAIN_LLM_MODEL: beam-ollama' \
+  'HINDSIGHT_API_RETAIN_LLM_MODEL: deepseek-v4.1-flash-go' \
   'HINDSIGHT_API_RETAIN_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
   'HINDSIGHT_API_CONSOLIDATION_LLM_TIMEOUT: 210' \
   'HINDSIGHT_API_RETAIN_LLM_MAX_CONCURRENT: 6' \
@@ -688,13 +688,20 @@ case "$GOSS_CHAIN" in
     ok "the gpt-oss-120b-ollama fallback chain has no paid -ds target - a wall degrades to the free pool, not to the wallet (GUL-1045)" ;;
 esac
 
-# GUL-2037: retain + consolidation ride `beam-ollama`, and the only thing that
+# GUL-2037: consolidation rides `beam-ollama` (retain moved off it in GUL-2643), and the only thing that
 # keeps an Ollama Cloud 429 from stopping every memory write is this chain entry
 # into the free pool. A paid -ds target here would turn a wall into a bill.
 if grep -q '^ *- {"beam-ollama": \["auto-freellmapi"\]}$' "$LITELLM_HR" 2>/dev/null; then
   ok "llm-hub routes beam-ollama -> auto-freellmapi on a 429 (GUL-2037)"
 else
   bad "$LITELLM_HR has no 'beam-ollama -> auto-freellmapi' fallback - one Ollama Cloud wall stops every retain (GUL-2037)"
+fi
+# GUL-2643: retain rides `deepseek-v4.1-flash-go`; a Go wall must hop to Ollama
+# Cloud and stop there (owner ruling: no paid -ds target for memory).
+if grep -q '^ *- {"deepseek-v4.1-flash-go": \["deepseek-v4.1-flash-ollama"\]}$' "$LITELLM_HR" 2>/dev/null; then
+  ok "llm-hub routes deepseek-v4.1-flash-go -> deepseek-v4.1-flash-ollama and stops there (GUL-2643)"
+else
+  bad "$LITELLM_HR: retain's route deepseek-v4.1-flash-go must fall back to deepseek-v4.1-flash-ollama only (GUL-2643)"
 fi
 if grep -q '^ *- model_name: auto-freellmapi$' "$LITELLM_HR" && grep -q '"auto-freellmapi"' "$ROOT/apps/llm-hub/litellm-key-provisioner-configmap.yaml"; then
   ok "auto-freellmapi is routed and on the key provisioner list (GUL-2037)"
