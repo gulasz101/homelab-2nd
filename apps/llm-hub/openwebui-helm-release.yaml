@@ -152,8 +152,10 @@ spec:
           key: oauth_merge_accounts_by_email
     - name: ENABLE_OAUTH_ROLE_MANAGEMENT
       value: "true"
+      # The homelab-role *scope* emits the claim as `role` ({"role": "admin"|"user"}),
+      # so read `role` here; "homelab-role" never matched and everyone got DEFAULT_USER_ROLE.
     - name: OAUTH_ROLES_CLAIM
-      value: "homelab-role"
+      value: "role"
     - name: OAUTH_ADMIN_ROLES
       value: "admin"
     - name: OAUTH_ALLOWED_ROLES
