@@ -235,6 +235,9 @@ register "nodered-cred-job-test" \
 register "gemini-guard-escalation" \
   "python3 host/m1max/tests/gemini-guard-escalation-check.py" \
   "host/m1max/tests/gemini-guard-escalation-check.py"
+register "gemini-guard-harvest" \
+  "python3 host/m1max/tests/gemini-guard-harvest-check.py" \
+  "host/m1max/tests/gemini-guard-harvest-check.py"
 register "agent-session-archive-unittests" \
   "python3 -m unittest discover -s scripts/agent-session-archive/tests -v" \
   "scripts/agent-session-archive/tests"
