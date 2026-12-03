@@ -360,7 +360,7 @@ spec:
         #     is its own tag group, so a ~48k-fact backlog parallelises well.
         #     2 again since GUL-2643: consolidation runs on the M1 Max's
         #     llama-server, which has 3 slots, and the third stays free for
-        #     Karakeep's tagging and chat. Calls past the slots queue inside the
+        #     chat (and Karakeep's tagging once it returns, GUL-1864). Calls past the slots queue inside the
         #     server and eat the 210 s budget.
         #   - CONSOLIDATION_LLM_BATCH_SIZE stays at the default 8: at 16, ~10% of
         #     consolidation calls failed validation (gpt-oss dropped required

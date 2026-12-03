@@ -3,6 +3,7 @@
 - **Status**: Pending
 - **Date**: 2026-11-12
 - **Issue**: GUL-1431
+- **Superseded in part by**: `docs/adr/pending/hindsight-memory-off-the-cloud-llamacpp-on-the-max.md` (GUL-2643, 2026-12-03): LM Studio is gone from the Max; the slot now stops and starts a launchd `llama-server`. The slot rules (one model, images win) still stand.
 - **Related**: ADR-031 (qwen3.8-27b-mlx), ADR-036 (MLX runtime pin), ADR-044 (local model as Hermes offline fallback), ADR-106 (fleet on the paid `-ds` route)
 
 ## Context

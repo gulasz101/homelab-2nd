@@ -92,7 +92,8 @@ UD-IQ4_XS + its `mmproj` vision projector, 131k unified KV, 3 slots, about 19.4 
 under launchd as `com.gulasz101.llama-chat` (`host/m1max/bin/llama-chat.sh`). Until
 2026-12-03 this was LM Studio, which ran the same llama.cpp engine underneath (GUL-2643,
 tracking note `2026-12-03-hindsight-local-llamacpp-qwen`). It carries Hindsight consolidation
-(`hindsight-consolidation-local`), Karakeep's tagging (`-nothink`) and chat.
+(`hindsight-consolidation-local`) and chat; Karakeep's tagging (`-nothink`) is temporarily on
+Go models (GUL-1864) and returns here when the Flint experiment ends.
 
 A local image job (ideogram4, flux2-klein) needs about 17 GB, so both at once do not fit. The
 image worker calls `~/.local/bin/gpu-slot.sh begin <engine>` before a local job (llama-server is
