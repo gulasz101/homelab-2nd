@@ -237,6 +237,15 @@ def lodge_token(name: str) -> str:
 # state files
 # --------------------------------------------------------------------------
 
+def read_json(path: str, default):
+    """The JSON file at `path`, or `default` when it is missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
 def write_json_atomic(path: str, data) -> None:
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -2413,38 +2422,116 @@ def start_order(cfg: dict, api, issue: dict, dry_run: bool = False, doc=None, ho
 
 
 SPEC_GATE_PREFIX = "spec-gate:"
+# GUL-2613: every status an approved spec may start from, and the only ones pickup() lists.
+# `done` and `cancelled` are finished work — a card still lying around must never reopen
+# them — and everything else, `blocked` included, is an order the owner is waiting on.
+PICKUP_STATUSES = ("backlog", "todo", "in_progress", "in_review", "blocked")
+
+
+def spec_gate_cards(interactions: list) -> list:
+    """The cards that claim to be a spec gate: a `request_confirmation` whose idempotency
+    key starts `spec-gate:`. Any other card — a plan confirmation, a question to the human —
+    is never touched by pickup, whatever its payload says."""
+    return [it for it in (interactions or [])
+            if it.get("kind") == "request_confirmation"
+            and str(it.get("idempotencyKey") or "").startswith(SPEC_GATE_PREFIX)]
+
+
+def spec_gate_targets(it: dict, revision_id: str) -> bool:
+    """True when the card's target is this order's `spec` document at `revision_id`.
+
+    The documented target is `{"type": "issue_document", "key": "spec", "revisionId":
+    <revision>}`. Anything else — no target at all, another document, an issue, an older
+    revision — cannot start the order (GUL-2613)."""
+    target = (it.get("payload") or {}).get("target") or {}
+    return (target.get("type") == "issue_document" and target.get("key") == "spec"
+            and bool(revision_id) and target.get("revisionId") == revision_id)
+
+
+def spec_gate_human_accepted(it: dict) -> bool:
+    """Only a human's accept counts: an agent may never approve the spec it, or another
+    agent, wrote."""
+    result = it.get("result") or {}
+    return (result.get("outcome") == "accepted" and bool(it.get("resolvedByUserId"))
+            and not it.get("resolvedByAgentId"))
 
 
 def spec_gate_accepted(interactions: list, revision_id: str):
-    """The accepted spec-gate card for this exact spec revision, or None.
-
-    Intake (phase 5): the PM writes the `spec` document and opens a `request_confirmation` card
-    bound to its revision, with an idempotency key that starts `spec-gate:`. Only a human's accept
-    counts: an agent may never approve the spec it, or another agent, wrote. A card for an older
-    revision does not count either (Paperclip marks it `stale_target`, but we check too)."""
-    for it in interactions or []:
-        if it.get("kind") != "request_confirmation":
-            continue
-        if not str(it.get("idempotencyKey") or "").startswith(SPEC_GATE_PREFIX):
-            continue
-        result = it.get("result") or {}
-        if result.get("outcome") != "accepted" or not it.get("resolvedByUserId") or it.get("resolvedByAgentId"):
-            continue
-        target = (it.get("payload") or {}).get("target") or {}
-        if target.get("type") != "issue_document" or target.get("key") != "spec":
-            continue
-        if not revision_id or target.get("revisionId") != revision_id:
-            continue
-        return it
+    """The accepted spec-gate card for this exact spec revision, or None."""
+    for it in spec_gate_cards(interactions):
+        if spec_gate_human_accepted(it) and spec_gate_targets(it, revision_id):
+            return it
     return None
+
+
+def target_text(it: dict) -> str:
+    """A card's target, short and safe to quote in a comment."""
+    target = (it.get("payload") or {}).get("target")
+    if not target:
+        return "empty"
+    return "`%s`" % one_line(json.dumps(target, ensure_ascii=False, sort_keys=True), 200)
+
+
+def refuse_spec_gate_cards(api, apply: bool, issue: dict, rev: str, cards: list,
+                           noted: dict) -> list:
+    """Withdraw and explain the spec-gate cards the engine cannot use (GUL-2613).
+
+    One comment per card, in the work order's thread: an approval a human gave that the
+    engine silently ignores is the bug this work order fixes. A pending card belongs to the
+    human until it is withdrawn, so it is withdrawn once first; after that it is neither
+    pending nor accepted and the next tick passes it by. An accepted card is inert by
+    nature, so its id is remembered in `<state>/pickup-noted.json` and it is commented once,
+    not once per tick. A card that is not a spec gate, or that a human gave no answer on
+    (rejected, withdrawn, stale), is never touched. Returns the one-line reasons said; the
+    caller writes `noted` back."""
+    said = []
+    for it in cards:
+        card_id = str(it.get("id") or "")
+        if not card_id or card_id in noted:
+            continue
+        pending = it.get("status") == "pending"
+        if not pending and not spec_gate_human_accepted(it):
+            continue
+        if pending:
+            body = ("The factory engine cannot start this work order: its spec-gate card "
+                    "`%s` is still pending, and its target is %s, not the `spec` document "
+                    "at the current revision `%s`. The card has been withdrawn."
+                    % (card_id, target_text(it), rev))
+        else:
+            body = ("The factory engine cannot start this approved spec: the spec-gate "
+                    "card `%s` a human accepted names %s, not the `spec` document at the "
+                    "current revision `%s`." % (card_id, target_text(it), rev))
+        body += (" The engine starts a work order only from an accepted card whose "
+                 "`payload.target` is `{\"type\": \"issue_document\", \"key\": "
+                 "\"spec\", \"revisionId\": \"%s\"}`; open a new one for this "
+                 "revision." % rev)
+        if apply:
+            if pending:
+                try:
+                    api.withdraw_interaction(issue["id"], card_id,
+                                             reason="the card cannot start this work order")
+                except pc.ApiError as exc:
+                    # Someone else withdrew it between our read and our call: the comment
+                    # still explains what happened, and the card is already silent.
+                    if exc.status not in (404, 409):
+                        raise
+            api.comment(issue["id"], body)
+            noted[card_id] = rev
+        said.append("%s card %s (%s)" % ("pending" if pending else "accepted", card_id, rev))
+    return said
 
 
 def pickup(cfg: dict, api, apply: bool) -> list:
     """Queue every work order whose spec a human approved (`autoPickup`). One line per order.
 
-    Candidates are `in_review` issues of each repo's `projectId`. A refused spec (lint, wrong repo)
-    gets one comment per spec revision, remembered in `<state>/pickup-refused.json`, so a tick never
-    repeats it; a new revision with a new accepted card is tried again."""
+    Candidates are the live issues of each repo's `projectId` — every status in
+    `PICKUP_STATUSES`, not only `in_review` (GUL-2613: an owner leaves an approved work order
+    in `todo`, parks it in `blocked`, or resumes it in `in_progress`, and the engine must
+    start it wherever it sits). A refused spec (lint, wrong repo) gets one comment per spec
+    revision, remembered in `<state>/pickup-refused.json`, so a tick never repeats it; a new
+    revision with a new accepted card is tried again. A spec-gate card that does not name the
+    current revision is withdrawn while pending and commented once either way
+    (`<state>/pickup-noted.json`), so an unusable approval never disappears in silence."""
     if not cfg.get("autoPickup"):
         return []
     company = cfg.get("companyId")
@@ -2452,53 +2539,72 @@ def pickup(cfg: dict, api, apply: bool) -> list:
     if not company or not projects:
         warn("autoPickup: no companyId or repo projectId in engine.json, nothing picked up")
         return []
-    refused_path = os.path.join(state_dir(), "pickup-refused.json")
-    try:
-        with open(refused_path, "r", encoding="utf-8") as fh:
-            refused = json.load(fh)
-    except (OSError, ValueError):
-        refused = {}
+    folder = state_dir()
+    refused_path = os.path.join(folder, "pickup-refused.json")
+    noted_path = os.path.join(folder, "pickup-noted.json")
+    refused = read_json(refused_path, {})
+    noted = read_json(noted_path, {})
     lines = []
+    seen = set()
     for project in projects:
-        payload = api.get("/companies/%s/issues?projectId=%s&status=in_review&limit=200" % (company, project))
-        if isinstance(payload, dict):
-            payload = payload.get("issues") or payload.get("items") or []
-        for issue in payload if isinstance(payload, list) else []:
-            wo = str(issue.get("identifier") or "").upper()
-            if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") != "in_review"
-                    or issue.get("projectId") != project or issue.get("parentId")
-                    or os.path.exists(state_path(wo))):
-                continue
-            line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake", "stage": "intake", "round": 0}
-            try:
-                doc = api.document(issue["id"], "spec")
-                rev = (doc or {}).get("latestRevisionId")
-                if not rev or refused.get(wo) == rev:
+        for status in PICKUP_STATUSES:
+            payload = api.get("/companies/%s/issues?projectId=%s&status=%s&limit=200"
+                              % (company, project, status))
+            if isinstance(payload, dict):
+                payload = payload.get("issues") or payload.get("items") or []
+            for issue in payload if isinstance(payload, list) else []:
+                wo = str(issue.get("identifier") or "").upper()
+                if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") not in PICKUP_STATUSES
+                        or issue.get("projectId") != project or issue.get("parentId")
+                        or wo in seen or os.path.exists(state_path(wo))):
                     continue
-                card = spec_gate_accepted(api.interactions(issue["id"]), rev)
-                if not card:
-                    continue
-                if not apply:
-                    line.update(outcome="would-start", would="start %s (spec %s approved)" % (wo, rev))
-                    lines.append(line)
-                    continue
-                full = api.by_identifier(None, wo) or issue
-                ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
-                                                    how=" after the owner approved the spec")
-                if ok:
-                    line.update(outcome="started", phase="queued", stage="queued")
-                else:
-                    refused[wo] = rev
-                    write_json_atomic(refused_path, refused)
-                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
-                                + "\n".join("- " + r for r in reasons)
-                                + "\n\nFix the `spec` document and open a new spec-gate card.")
-                    line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
-            except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
-                line.update(outcome="error", flags=["pickup", "error"],
-                            error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
-                warn("%s: pickup: %s" % (wo, line["error"]))
-            lines.append(line)
+                seen.add(wo)
+                line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake",
+                        "stage": "intake", "round": 0}
+                try:
+                    doc = api.document(issue["id"], "spec")
+                    rev = (doc or {}).get("latestRevisionId")
+                    if not rev or refused.get(wo) == rev:
+                        continue
+                    cards = spec_gate_cards(api.interactions(issue["id"]))
+                    card = spec_gate_accepted(cards, rev)
+                    if not card:
+                        unusable = [it for it in cards if not spec_gate_targets(it, rev)]
+                        said = refuse_spec_gate_cards(api, apply, issue, rev, unusable, noted) \
+                            if unusable else []
+                        if not said:
+                            continue
+                        if apply:
+                            write_json_atomic(noted_path, noted)
+                            line.update(outcome="flagged", flags=["pickup", "spec-gate"],
+                                        reason="cannot start: " + "; ".join(said))
+                        else:
+                            line.update(outcome="would-flag", flags=["pickup", "spec-gate"],
+                                        would="cannot start: " + "; ".join(said))
+                        lines.append(line)
+                        continue
+                    if not apply:
+                        line.update(outcome="would-start",
+                                    would="start %s (spec %s approved)" % (wo, rev))
+                        lines.append(line)
+                        continue
+                    full = api.by_identifier(None, wo) or issue
+                    ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
+                                                        how=" after the owner approved the spec")
+                    if ok:
+                        line.update(outcome="started", phase="queued", stage="queued")
+                    else:
+                        refused[wo] = rev
+                        write_json_atomic(refused_path, refused)
+                        api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                                    + "\n".join("- " + r for r in reasons)
+                                    + "\n\nFix the `spec` document and open a new spec-gate card.")
+                        line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
+                except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
+                    line.update(outcome="error", flags=["pickup", "error"],
+                                error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
+                    warn("%s: pickup: %s" % (wo, line["error"]))
+                lines.append(line)
     return lines
 
 

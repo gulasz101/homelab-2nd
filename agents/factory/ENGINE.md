@@ -168,14 +168,24 @@ Everything after the spec approval runs with no PM run in between.
    - `payload.target`: `{"type": "issue_document", "key": "spec", "revisionId": <latest revision>}`;
    - `resolverPolicy: "human_only"`, `continuationPolicy: "none"` (accepting wakes nobody);
    - the work order goes `in_review`, unassigned or assigned to the PM.
-3. Every tick, before the orders, `pickup()` lists the `in_review` issues of each repo's `projectId`.
-   It starts (`start_order`, the same code as `engine.py start`) every top-level issue with no state
-   file whose card is **accepted by a user** (not an agent) **for the spec's current revision**.
+3. Every tick, before the orders, `pickup()` lists each repo's `projectId` issues in every live status
+   — `PICKUP_STATUSES`: `backlog`, `todo`, `in_progress`, `in_review`, `blocked` — and never `done` or
+   `cancelled`. It starts (`start_order`, the same code as `engine.py start`) every top-level issue with
+   no state file whose card is **accepted by a user** (not an agent) **for the spec's current revision**.
+   Where the order sits is the owner's business: an approved spec left in `todo` after a hand-back, a
+   parked `blocked` order and a resumed `in_progress` one all start the same way. `done` and `cancelled`
+   are finished work, so a card still lying on them never reopens them.
 4. A spec that does not lint, or names a repo not in `engine.json`, is refused: one comment on the
    work order, remembered per revision in `<state>/pickup-refused.json`. A new spec revision with a new
    accepted card is tried again.
+5. A `spec-gate:` card the engine cannot use — no `target`, a key other than `spec`, a `type` other
+   than `issue_document`, or a `revisionId` that is not the current one — is never ignored in silence.
+   A **pending** one is withdrawn once (`withdraw_interaction`) with one `cannot start` comment on the
+   work order; an **accepted** one gets one comment and no start. Either way the card id is remembered
+   in `<state>/pickup-noted.json`, so the message appears once, not on every tick (GUL-2613).
 
-A dry tick only reports `would-start`. `autoPickup: false` reads no issue list at all.
+A dry tick only reports `would-start` / `would-flag` and writes nothing — no state file, no withdraw,
+no comment, no notes. `autoPickup: false` reads no issue list at all.
 
 ## The tick
 
