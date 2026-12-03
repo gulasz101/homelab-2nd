@@ -477,7 +477,7 @@ has "$API" 'HINDSIGHT_API_EMBEDDINGS_TEI_URL' && has "$API" 'HINDSIGHT_API_RERAN
 for kv in \
   'HINDSIGHT_API_LLM_PROVIDER: openai' \
   'HINDSIGHT_API_LLM_MODEL: auto' \
-  'HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: beam-ollama' \
+  'HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: hindsight-consolidation-local' \
   'HINDSIGHT_API_CONSOLIDATION_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
   'HINDSIGHT_API_RETAIN_LLM_MODEL: deepseek-v4.1-flash-go' \
   'HINDSIGHT_API_RETAIN_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1' \
@@ -488,7 +488,7 @@ for kv in \
   'HINDSIGHT_API_TENANT_EXTENSION: hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension' \
   'HINDSIGHT_API_DB_STATEMENT_TIMEOUT: 60' \
   'HINDSIGHT_API_LINK_EXPANSION_PER_ENTITY_LIMIT: 50' \
-  'HINDSIGHT_API_CONSOLIDATION_LLM_PARALLELISM: 6' \
+  'HINDSIGHT_API_CONSOLIDATION_LLM_PARALLELISM: 2' \
   'HINDSIGHT_API_LLM_STRICT_SCHEMA_CONSOLIDATION: true' \
   'HINDSIGHT_API_DB_POOL_MAX_SIZE: 30' \
   'HINDSIGHT_API_WORKER_ID: hindsight-api' \
@@ -688,7 +688,19 @@ case "$GOSS_CHAIN" in
     ok "the gpt-oss-120b-ollama fallback chain has no paid -ds target - a wall degrades to the free pool, not to the wallet (GUL-1045)" ;;
 esac
 
-# GUL-2037: consolidation rides `beam-ollama` (retain moved off it in GUL-2643), and the only thing that
+# GUL-2643: consolidation rides the M1 Max (`hindsight-consolidation-local`) and
+# falls back to beam-ollama, then the free pool - never a paid -ds target.
+if grep -q '^ *- {"hindsight-consolidation-local": \["beam-ollama", "auto-freellmapi"\]}$' "$LITELLM_HR" 2>/dev/null; then
+  ok "llm-hub routes hindsight-consolidation-local -> beam-ollama -> auto-freellmapi (GUL-2643)"
+else
+  bad "$LITELLM_HR: hindsight-consolidation-local must fall back to beam-ollama, then auto-freellmapi (GUL-2643)"
+fi
+if grep -q '"hindsight-consolidation-local"' "$ROOT/apps/llm-hub/litellm-key-provisioner-configmap.yaml"; then
+  ok "hindsight-consolidation-local is on the key provisioner list (GUL-2643)"
+else
+  bad "hindsight-consolidation-local is missing from the key provisioner list - Hindsight's key would get 401 (GUL-2643)"
+fi
+# GUL-2037: beam-ollama is consolidation's fallback (GUL-2643), and the only thing that
 # keeps an Ollama Cloud 429 from stopping every memory write is this chain entry
 # into the free pool. A paid -ds target here would turn a wall into a bill.
 if grep -q '^ *- {"beam-ollama": \["auto-freellmapi"\]}$' "$LITELLM_HR" 2>/dev/null; then

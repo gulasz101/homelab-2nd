@@ -3,8 +3,10 @@
 # gpu-slot.sh — one GPU slot on the M1 Max, shared by the local LLM and the local
 # image engines (GUL-1431).
 #
-# The M1 Max has 32 GB. Qwen3.6-35B-A3B (GGUF UD-IQ4_XS) in LM Studio wires
-# about 22-23 GB at 128k context (measured 2026-11-13). One Ideogram 4 job
+# The M1 Max has 32 GB. Qwen3.6-35B-A3B (GGUF UD-IQ4_XS) served by llama.cpp
+# `llama-server` (launchd com.gulasz101.llama-chat, host/m1max/bin/llama-chat.sh;
+# LM Studio until GUL-2643) holds about 19.4 GB at 128k context and 3 slots
+# (measured 2026-12-03). One Ideogram 4 job
 # needs about 17-18 GB. Both
 # together would push the box past the GPU limit, so they take turns, and the
 # owner ruled that images win:
@@ -12,7 +14,7 @@
 #   begin <engine>  called by the ideogram4-local worker before a LOCAL job
 #                   (ideogram4, flux2-klein). Writes the marker, waits for
 #                   running LLM requests to finish (max GPU_SLOT_DRAIN_SECS),
-#                   then unloads the model. Exit 0 even if the drain timed out:
+#                   then stops llama-server. Exit 0 even if the drain timed out:
 #                   the image job runs anyway.
 #   end             called by the worker after the job, success or not.
 #                   Removes the marker and loads the model again.
@@ -23,7 +25,9 @@
 #   status          one line: loaded or not, which model is resident, marker or not.
 #   use <key> [ctx] [parallel] [identifier]
 #                   switch the resident model, i.e. the one the keeper keeps
-#                   loaded. Unloads the current one first and refuses while an
+#                   loaded. <key> is a file stem in ~/models (~/models/<key>.gguf,
+#                   plus ~/models/<key>.mmproj.gguf for vision); identifier is the
+#                   API alias. Stops the current one first and refuses while an
 #                   image job holds the slot (exit 75). Recorded in
 #                   $STATE_DIR/resident so a reboot keeps it switched.
 #   release         drop the switch and load the default model back.
@@ -40,30 +44,36 @@
 #                   under the second job (2026-11-30 post-mortem).
 #
 # Only ONE model may be resident, and the homelab's LiteLLM routes are written
-# for the default one. With JIT off, LM Studio answers any request with whatever
-# is loaded, so switching the resident model changes what every local route
+# for the default one. llama-server answers any model name with the model it
+# runs, so switching the resident model changes what every local route
 # returns — and a text-only model breaks Karakeep's image tagging (the
 # qwen3.6-35b-a3b-local-nothink route needs vision). Use `use` for a session,
 # `release` when you are done, and check `status` before blaming the cluster.
 #
-# While the model is unloaded, LM Studio answers every request with a fast
-# HTTP 400 "No models loaded" (measured: 14 ms), and LiteLLM's fallback chain
-# for qwen3.6-35b-a3b-local moves the call to the cloud routes. JIT auto-load MUST be
-# off in LM Studio (http-server-config.json justInTimeModelLoading=false), or
-# the first request during an image job would load the model straight back.
+# "Loaded" means llama-server answers on $LLAMA_URL: /slots tells idle from
+# generating (any slot is_processing), a 503 means it is still loading the
+# model. Unload = `launchctl bootout` of the agent, load = `launchctl bootstrap`.
+# While it is stopped every request gets "connection refused" at once, and
+# LiteLLM's fallback chain for the local routes moves the call to the cloud.
 #
-# Loads are serialised with a mkdir lock: two `lms load` calls at once create a
-# second instance (qwen3.6-35b-a3b:2) and double the RAM, which is the exact failure
-# this script exists to prevent.
+# Loads are serialised with a mkdir lock. launchd itself refuses a second
+# bootstrap of the same label, so two loads cannot make two servers, but the
+# lock keeps a load and an unload from interleaving.
 #
 # Written for bash 3.2 (macOS /bin/bash): no associative arrays, no mapfile.
 # ---------------------------------------------------------------------------
 set -uo pipefail
 
-LMS="${LMS:-$HOME/.lmstudio/bin/lms}"
+LAUNCHCTL="${LAUNCHCTL:-/bin/launchctl}"
+CURL="${CURL:-/usr/bin/curl}"
+LLAMA_LABEL="${LLAMA_LABEL:-com.gulasz101.llama-chat}"
+LLAMA_PLIST="${LLAMA_PLIST:-$HOME/Library/LaunchAgents/$LLAMA_LABEL.plist}"
+LLAMA_URL="${LLAMA_URL:-http://127.0.0.1:1234}"
+LAUNCH_DOMAIN="${LAUNCH_DOMAIN:-gui/$(id -u)}"
+LOAD_WAIT_SECS="${GPU_SLOT_LOAD_WAIT_SECS:-180}"
 DEFAULT_KEY="${GPU_SLOT_MODEL_KEY:-qwen3.6-35b-a3b}"
 DEFAULT_CONTEXT="${GPU_SLOT_CONTEXT:-131072}"
-DEFAULT_PARALLEL="${GPU_SLOT_PARALLEL:-2}"
+DEFAULT_PARALLEL="${GPU_SLOT_PARALLEL:-3}"
 STATE_DIR="${GPU_SLOT_STATE_DIR:-$HOME/Library/Application Support/gpu-slot}"
 LOG_FILE="${GPU_SLOT_LOG:-$HOME/Library/Logs/homelab/gpu-slot.log}"
 DRAIN_SECS="${GPU_SLOT_DRAIN_SECS:-90}"
@@ -97,21 +107,26 @@ read_resident() {
 read_resident
 
 
-# Prints the status of our identifier ("idle", "generating", ...) or nothing.
-# `lms ps --json` is a list of loaded models with identifier and status.
+# Prints the server's status ("idle", "generating", "loading") or nothing when
+# it does not answer. llama-server serves one model, so there is no identifier
+# to look up: whatever answers on $LLAMA_URL is the resident model.
 model_status() {
-  "$LMS" ps --json 2>/dev/null | python3 -c '
+  local out code
+  out=$("$CURL" -s --max-time 3 -w '\n%{http_code}' "$LLAMA_URL/slots" 2>/dev/null)
+  code=$(printf '%s\n' "$out" | tail -n 1)
+  case "$code" in
+    200) printf '%s\n' "$out" | sed '$d' | python3 -c '
 import json, sys
-want = sys.argv[1]
 try:
-    models = json.load(sys.stdin)
+    slots = json.load(sys.stdin)
 except Exception:
-    sys.exit(0)
-for m in models:
-    if m.get("identifier") == want:
-        print(m.get("status", "unknown"))
-        break
-' "$IDENTIFIER"
+    print("unknown"); sys.exit(0)
+print("generating" if any(s.get("is_processing") for s in slots) else "idle")
+' ;;
+    503) echo loading ;;
+    ''|000) ;;
+    *) echo unknown ;;
+  esac
 }
 
 is_loaded() { [ -n "$(model_status)" ]; }
@@ -138,8 +153,8 @@ marker_is_live() {
 take_load_lock() {
   local waited=0
   while ! mkdir "$LOAD_LOCK" 2>/dev/null; do
-    # A lock older than 5 minutes belongs to a dead caller: `lms load` takes
-    # 10-20 s for the model.
+    # A lock older than 5 minutes belongs to a dead caller: a load takes
+    # 10-30 s for the model.
     if [ -n "$(find "$LOAD_LOCK" -maxdepth 0 -mmin +5 2>/dev/null)" ]; then
       log "load lock is stale, removing"
       rmdir "$LOAD_LOCK" 2>/dev/null
@@ -153,6 +168,19 @@ take_load_lock() {
 }
 drop_load_lock() { rmdir "$LOAD_LOCK" 2>/dev/null; return 0; }
 
+# Waits until model_status is (not) empty, up to $2 seconds.
+wait_status() {
+  local want="$1" limit="$2" waited=0 st
+  while :; do
+    st=$(model_status)
+    if [ "$want" = up ] && [ -n "$st" ] && [ "$st" != loading ]; then return 0; fi
+    if [ "$want" = down ] && [ -z "$st" ]; then return 0; fi
+    [ "$waited" -ge "$limit" ] && return 1
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
 load_model() {
   take_load_lock || { log "FAIL could not take the load lock"; return 1; }
   if is_loaded; then
@@ -160,12 +188,15 @@ load_model() {
     return 0
   fi
   log "loading $MODEL_KEY as $IDENTIFIER (ctx $CONTEXT, parallel $PARALLEL)"
-  "$LMS" load "$MODEL_KEY" -c "$CONTEXT" --parallel "$PARALLEL" --gpu max \
-    --identifier "$IDENTIFIER" -y >/dev/null 2>&1
+  # bootstrap fails when the label is already in launchd (e.g. crash-looping):
+  # then kickstart it instead.
+  "$LAUNCHCTL" bootstrap "$LAUNCH_DOMAIN" "$LLAMA_PLIST" >/dev/null 2>&1 \
+    || "$LAUNCHCTL" kickstart "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1
+  wait_status up "$LOAD_WAIT_SECS"
   local rc=$?
   drop_load_lock
-  if [ "$rc" -ne 0 ] || ! is_loaded; then
-    log "FAIL lms load exited $rc and $IDENTIFIER is not loaded"
+  if [ "$rc" -ne 0 ]; then
+    log "FAIL llama-server did not come up on $LLAMA_URL within ${LOAD_WAIT_SECS}s"
     return 1
   fi
   log "ok   $IDENTIFIER loaded"
@@ -174,12 +205,12 @@ load_model() {
 
 unload_model() {
   take_load_lock || { log "FAIL could not take the load lock"; return 1; }
-  if is_loaded; then
-    "$LMS" unload "$IDENTIFIER" >/dev/null 2>&1
-  fi
+  "$LAUNCHCTL" bootout "$LAUNCH_DOMAIN/$LLAMA_LABEL" >/dev/null 2>&1
+  wait_status down 30
+  local rc=$?
   drop_load_lock
-  if is_loaded; then
-    log "FAIL $IDENTIFIER is still loaded after unload"
+  if [ "$rc" -ne 0 ]; then
+    log "FAIL llama-server still answers on $LLAMA_URL after bootout"
     return 1
   fi
   log "ok   $IDENTIFIER unloaded"
@@ -248,7 +279,7 @@ cmd_use() {
     echo "usage: gpu-slot.sh use <model-key> [context] [parallel] [identifier]" >&2
     return 64
   fi
-  [ -n "$ident" ] || ident=$(printf '%s' "$key" | sed 's|.*/||' | tr 'A-Z' 'a-z' | tr -c 'a-z0-9._-' '-')
+  [ -n "$ident" ] || ident="$key"
   if marker_is_live; then
     log "refuse use $key: an image job holds the slot"
     echo "an image job holds the GPU slot; try again when it is done" >&2

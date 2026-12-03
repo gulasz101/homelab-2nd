@@ -174,8 +174,19 @@ spec:
         # model list already holds the route (key provisioner DESIRED_MODELS).
         HINDSIGHT_API_RETAIN_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1
         HINDSIGHT_API_RETAIN_LLM_MODEL: deepseek-v4.1-flash-go
+        # GUL-2643 (2026-12-03): consolidation leaves beam-ollama for the M1 Max:
+        # `hindsight-consolidation-local` = Qwen3.6-35B-A3B on llama.cpp
+        # llama-server, thinking off, strict json_schema enforced as a grammar.
+        # Replay of 18 real logged batches through Hindsight's own client:
+        # 18/18 valid, 0 wrong source_fact_ids, ~490 output tokens (beam ~4.3k
+        # on the same batches), 22 s each one at a time, ~6,000 batches/day at 3
+        # parallel vs ~866/day today. Honest caveat: qwen creates where beam
+        # would update a little more often (9 updates vs 19 on the same 18).
+        # When an image job holds the Max's GPU the server is stopped, the call
+        # is refused at once, and LiteLLM falls back to beam-ollama, then the
+        # free pool. Route: apps/llm-hub/litellm-helm-release.yaml.
         HINDSIGHT_API_CONSOLIDATION_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1
-        HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: beam-ollama
+        HINDSIGHT_API_CONSOLIDATION_LLM_MODEL: hindsight-consolidation-local
         # GUL-263 (2026-10-27): reflect and the background mental-model refresh
         # left the FreeLLMAPI pool and now ride LiteLLM's paid route
         # `gpt-oss-120b-ollama`. The pin they leave behind was GUL-182's
@@ -347,12 +358,16 @@ spec:
         #   - CONSOLIDATION_LLM_PARALLELISM: was 2 while the DB was on zigbee-node;
         #     6 since the DB moved to homelab-2nd (3 CPU / 6Gi). Each Hermes session
         #     is its own tag group, so a ~48k-fact backlog parallelises well.
+        #     2 again since GUL-2643: consolidation runs on the M1 Max's
+        #     llama-server, which has 3 slots, and the third stays free for
+        #     Karakeep's tagging and chat. Calls past the slots queue inside the
+        #     server and eat the 210 s budget.
         #   - CONSOLIDATION_LLM_BATCH_SIZE stays at the default 8: at 16, ~10% of
         #     consolidation calls failed validation (gpt-oss dropped required
         #     fields like source_fact_ids in the longer structured answers).
         HINDSIGHT_API_DB_STATEMENT_TIMEOUT: "60"
         HINDSIGHT_API_LINK_EXPANSION_PER_ENTITY_LIMIT: "50"
-        HINDSIGHT_API_CONSOLIDATION_LLM_PARALLELISM: "6"
+        HINDSIGHT_API_CONSOLIDATION_LLM_PARALLELISM: "2"
         #   - DB_POOL_MAX_SIZE 30 (default 100): each Postgres backend can use
         #     several work_mem buffers; 100 busy connections pushed the DB to its
         #     memory limit during the backfill (H2-306).
