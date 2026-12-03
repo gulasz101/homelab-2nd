@@ -2439,66 +2439,144 @@ def spec_gate_accepted(interactions: list, revision_id: str):
     return None
 
 
+MISPLACED_FILE = "pickup-misplaced.json"
+
+
+def _state_json(name: str) -> dict:
+    """A state-dir JSON map, or {} when it is missing or not a JSON object."""
+    try:
+        with open(os.path.join(state_dir(), name), "r", encoding="utf-8") as fh:
+            value = json.load(fh)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _lint_spec_body(body: str):
+    """Lint a spec body exactly as `start_order` does. Returns (spec or None, reasons)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "spec.md")
+        write_text_atomic(path, body)
+        lint = run_factory(["lint-spec", "--spec", path])
+        if not lint.ok:
+            return None, lint.reasons
+        return factory.load_spec(path), []
+
+
+def misplaced_reason(api, issue: dict, spec: dict, project_repos: dict):
+    """Why this approved work order is in the wrong place to be picked up, or None.
+
+    Only a top-level issue in the Paperclip project of the repo its spec names is started."""
+    parent = issue.get("parentId")
+    if parent:
+        parent_issue = {}
+        try:
+            parent_issue = api.issue(parent) or {}
+        except Exception:  # noqa: BLE001 - the id alone still names the parent
+            parent_issue = {}
+        name = parent_issue.get("identifier") or parent
+        return ("it is filed with parent %s (%s), and the engine only picks up a top-level "
+                "work order" % (name, parent))
+    project = issue.get("projectId")
+    if project not in project_repos:
+        return ("it sits in project %s, which is not the Paperclip project of any repo in "
+                "engine.json, and the engine reads only those projects" % (project or "(none)",))
+    if project_repos[project] != spec.get("repo"):
+        return ("its spec names repo %s but it sits in the Paperclip project of repo %s, and "
+                "the engine starts a work order only in its own repo's project"
+                % (spec.get("repo"), project_repos[project]))
+    return None
+
+
+def misplaced_comment(reason: str) -> str:
+    return ("The factory engine did not pick up this work order: %s.\n\n"
+            "File it as a top-level issue in the Paperclip project of the repo its spec names "
+            "(ENGINE.md, Intake). Nothing was started and no state file was written." % reason)
+
+
 def pickup(cfg: dict, api, apply: bool) -> list:
     """Queue every work order whose spec a human approved (`autoPickup`). One line per order.
 
-    Candidates are `in_review` issues of each repo's `projectId`. A refused spec (lint, wrong repo)
-    gets one comment per spec revision, remembered in `<state>/pickup-refused.json`, so a tick never
-    repeats it; a new revision with a new accepted card is tried again."""
+    Candidates are the company's `in_review` issues, not one project's: a work order filed in a
+    project of no repo would otherwise never be seen, and nobody would be told. Only a top-level
+    issue in the Paperclip project of the repo its spec names is started; the three
+    misplacements (a parent, a project of no repo, a spec naming another repo) get one
+    'not picked up' comment per spec revision, remembered in `<state>/pickup-misplaced.json`.
+    A refused spec (lint, wrong repo) is remembered per revision in
+    `<state>/pickup-refused.json`. A new revision with a new accepted card is tried again."""
     if not cfg.get("autoPickup"):
         return []
     company = cfg.get("companyId")
-    projects = [rc.get("projectId") for rc in (cfg.get("repos") or {}).values() if rc.get("projectId")]
-    if not company or not projects:
+    project_repos = {}
+    for repo, rc in (cfg.get("repos") or {}).items():
+        if rc.get("projectId"):
+            project_repos[rc["projectId"]] = repo
+    if not company or not project_repos:
         warn("autoPickup: no companyId or repo projectId in engine.json, nothing picked up")
         return []
     refused_path = os.path.join(state_dir(), "pickup-refused.json")
-    try:
-        with open(refused_path, "r", encoding="utf-8") as fh:
-            refused = json.load(fh)
-    except (OSError, ValueError):
-        refused = {}
+    refused = _state_json("pickup-refused.json")
+    misplaced_path = os.path.join(state_dir(), MISPLACED_FILE)
+    misplaced = _state_json(MISPLACED_FILE)
     lines = []
-    for project in projects:
-        payload = api.get("/companies/%s/issues?projectId=%s&status=in_review&limit=200" % (company, project))
-        if isinstance(payload, dict):
-            payload = payload.get("issues") or payload.get("items") or []
-        for issue in payload if isinstance(payload, list) else []:
-            wo = str(issue.get("identifier") or "").upper()
-            if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") != "in_review"
-                    or issue.get("projectId") != project or issue.get("parentId")
-                    or os.path.exists(state_path(wo))):
+    payload = api.get("/companies/%s/issues?status=in_review&limit=200" % company)
+    if isinstance(payload, dict):
+        payload = payload.get("issues") or payload.get("items") or []
+    for issue in payload if isinstance(payload, list) else []:
+        wo = str(issue.get("identifier") or "").upper()
+        if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") != "in_review"
+                or os.path.exists(state_path(wo))):
+            continue
+        line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake", "stage": "intake", "round": 0}
+        try:
+            doc = api.document(issue["id"], "spec")
+            rev = (doc or {}).get("latestRevisionId")
+            if not rev or refused.get(wo) == rev or misplaced.get(wo) == rev:
                 continue
-            line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake", "stage": "intake", "round": 0}
-            try:
-                doc = api.document(issue["id"], "spec")
-                rev = (doc or {}).get("latestRevisionId")
-                if not rev or refused.get(wo) == rev:
-                    continue
-                card = spec_gate_accepted(api.interactions(issue["id"]), rev)
-                if not card:
-                    continue
-                if not apply:
-                    line.update(outcome="would-start", would="start %s (spec %s approved)" % (wo, rev))
-                    lines.append(line)
-                    continue
-                full = api.by_identifier(None, wo) or issue
-                ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
-                                                    how=" after the owner approved the spec")
-                if ok:
-                    line.update(outcome="started", phase="queued", stage="queued")
-                else:
-                    refused[wo] = rev
-                    write_json_atomic(refused_path, refused)
-                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
-                                + "\n".join("- " + r for r in reasons)
-                                + "\n\nFix the `spec` document and open a new spec-gate card.")
-                    line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
-            except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
-                line.update(outcome="error", flags=["pickup", "error"],
-                            error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
-                warn("%s: pickup: %s" % (wo, line["error"]))
-            lines.append(line)
+            card = spec_gate_accepted(api.interactions(issue["id"]), rev)
+            if not card:
+                continue
+            if not apply:
+                line.update(outcome="would-start", would="start %s (spec %s approved)" % (wo, rev))
+                lines.append(line)
+                continue
+            body = doc.get("body") if isinstance(doc, dict) else ""
+            spec, lint_reasons = _lint_spec_body(body if isinstance(body, str) else "")
+            if spec is None:
+                refused[wo] = rev
+                write_json_atomic(refused_path, refused)
+                api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                            + "\n".join("- " + r for r in lint_reasons)
+                            + "\n\nFix the `spec` document and open a new spec-gate card.")
+                line.update(outcome="refused", flags=["pickup", "refused"],
+                            error="; ".join(lint_reasons))
+                lines.append(line)
+                continue
+            why = misplaced_reason(api, issue, spec, project_repos)
+            if why:
+                api.comment(issue["id"], misplaced_comment(why))
+                misplaced[wo] = rev
+                write_json_atomic(misplaced_path, misplaced)
+                line.update(outcome="misplaced", flags=["pickup", "misplaced"], reason=why)
+                lines.append(line)
+                continue
+            full = api.by_identifier(None, wo) or issue
+            ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
+                                                how=" after the owner approved the spec")
+            if ok:
+                line.update(outcome="started", phase="queued", stage="queued")
+            else:
+                refused[wo] = rev
+                write_json_atomic(refused_path, refused)
+                api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                            + "\n".join("- " + r for r in reasons)
+                            + "\n\nFix the `spec` document and open a new spec-gate card.")
+                line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
+        except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
+            line.update(outcome="error", flags=["pickup", "error"],
+                        error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
+            warn("%s: pickup: %s" % (wo, line["error"]))
+        lines.append(line)
     return lines
 
 

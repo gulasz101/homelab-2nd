@@ -168,12 +168,23 @@ Everything after the spec approval runs with no PM run in between.
    - `payload.target`: `{"type": "issue_document", "key": "spec", "revisionId": <latest revision>}`;
    - `resolverPolicy: "human_only"`, `continuationPolicy: "none"` (accepting wakes nobody);
    - the work order goes `in_review`, unassigned or assigned to the PM.
-3. Every tick, before the orders, `pickup()` lists the `in_review` issues of each repo's `projectId`.
-   It starts (`start_order`, the same code as `engine.py start`) every top-level issue with no state
-   file whose card is **accepted by a user** (not an agent) **for the spec's current revision**.
+3. Every tick, before the orders, `pickup()` lists the company's `in_review` issues, not one
+   project's: a work order filed in a project outside `engine.json` would never appear in a
+   per-project query, and nobody would be told it was not picked up. It starts (`start_order`, the
+   same code as `engine.py start`) every **top-level** issue with no state file whose card is
+   **accepted by a user** (not an agent) **for the spec's current revision**, and whose spec names
+   the repo of the project the issue sits in.
 4. A spec that does not lint, or names a repo not in `engine.json`, is refused: one comment on the
    work order, remembered per revision in `<state>/pickup-refused.json`. A new spec revision with a new
    accepted card is tried again.
+5. An approved work order that cannot be picked up is told once, then remembered in
+   `<state>/pickup-misplaced.json` (one comment per spec revision, nothing started):
+   - filed **with a parent** (`parentId`): only a top-level issue is a work order; the comment
+     names the parent's identifier;
+   - filed in a project of **no repo** in `engine.json`: nobody reads that project;
+   - filed in repo A's project while its spec names **repo B**: the work order would run against a
+     repo the project does not own.
+   No state file, no `[stall]` issue, no retry: the owner files it again in the right place.
 
 A dry tick only reports `would-start`. `autoPickup: false` reads no issue list at all.
 

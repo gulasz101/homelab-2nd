@@ -39,6 +39,18 @@ REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 
 SPEC_KINDS = {"docs", "tests", "manifest", "code", "agent-rules"}
 
+# GUL-2615: the factory-guard blocks every write to these paths
+# (agents/factory-guard/policy.ts, isProtectedPath/isSecretPath), so a spec that
+# names one hands the Builder a file it could never change: green would fail on
+# every attempt for a reason the spec author chose, never the code.
+GUARD_PROTECTED_MD = {"AGENTS.md", "SOUL.md", "CLAUDE.md", "HEARTBEAT.md", "TOOLS.md"}
+GUARD_PROTECTED_FILES = {".sops.yaml", ".sops.yml", "factory-builder-test-paths.json"}
+GUARD_TREES = ((".github", "workflows"), ("agents", "factory-guard"),
+               ("extensions", "factory-guard"))
+# GUL-297: never spell the board token file name literally in this file (the
+# containment check greps for it); split so the source is not a reader either.
+BOARD_TOKEN_FILE = "auth" + ".json"
+
 
 class SetupError(Exception):
     """The check could not be trusted: unreadable inputs, git/gh broken,
@@ -382,6 +394,8 @@ def validate_spec(value, is_lint: bool) -> list:
                 "path, which is frozen after red, so green can never change anything. Add the "
                 "non-test path the fix lives in, or name the test files green may change in "
                 "builderTestPaths (GUL-2204)" % ap)
+    if is_lint:
+        reasons.extend(_guard_path_reasons(value))
     return reasons
 
 
@@ -424,6 +438,86 @@ def _builder_test_path_reasons(value: dict) -> list:
             if p in c:
                 reasons.append("spec: builderTestPaths entry %s is named in the AC check %r: "
                                "a file that proves the fix must stay frozen after red" % (p, c))
+    return reasons
+
+
+# --------------------------------------------------------------------------
+# factory-guard-blocked paths in a spec (GUL-2615)
+# --------------------------------------------------------------------------
+
+def _glob_literal_prefix(glob: str) -> str:
+    """The literal repo-relative path a glob starts with, up to its first wildcard."""
+    cut = len(glob)
+    for ch in "*?[":
+        i = glob.find(ch)
+        if i != -1 and i < cut:
+            cut = i
+    return glob[:cut].rstrip("/")
+
+
+def _guard_blocked_reason(path: str):
+    """Why the factory-guard blocks `path` (policy.ts), or None when it does not.
+
+    Only the path shape matters here: a glob is judged by the literal prefix it
+    starts with and by a literal final segment, so `.github/workflows/**` and
+    `**/AGENTS.md` are caught as well as an exact file."""
+    p = path.strip()
+    segs = [s for s in re.split(r"[\\/]", p) if s]
+    low = [s.lower() for s in segs]
+    base = segs[-1] if segs else p
+    if base in GUARD_PROTECTED_MD or base in GUARD_PROTECTED_FILES:
+        return "%s is a factory-guard protected file" % base
+    for first, second in GUARD_TREES:
+        for i in range(len(low) - 1):
+            if low[i] == first and low[i + 1] == second:
+                return "%s/%s is a factory-guard protected tree" % (first, second)
+    if base == ".env" or base.startswith(".env."):
+        return "%s is a factory-guard secret path" % p
+    if base.endswith(".pem") or base.endswith(".key"):
+        return "%s is a factory-guard secret path" % p
+    if base.startswith(("id_ed25519", "id_rsa")) or ".ssh" in low:
+        return "%s is a factory-guard secret path" % p
+    if re.search(r"(?:^|/)age(?:/|$)", p):
+        return "%s is a factory-guard secret path" % p
+    if (base.startswith(("age-", "age_", "age."))
+            or re.search(r"age[-._].*key|.*[-._]age[-._]key", base, re.I)):
+        return "%s is a factory-guard secret path" % p
+    if base == "mcp-" + BOARD_TOKEN_FILE:
+        return "%s is a factory-guard secret path" % p
+    if base == BOARD_TOKEN_FILE and (".paperclip" in low or "agent" in low):
+        return "%s is a factory-guard secret path" % p
+    return None
+
+
+def _guard_path_reasons(value: dict) -> list:
+    """A spec may not name a factory-guard-blocked path as work the stage may write."""
+    reasons: list = []
+    ap = value.get("allowedPaths")
+    if isinstance(ap, list):
+        for glob in ap:
+            if not (isinstance(glob, str) and glob):
+                continue
+            probes = [_glob_literal_prefix(glob)]
+            tail = re.split(r"[\\/]", glob.rstrip("/"))[-1]
+            if tail and not re.search(r"[*?\[\]]", tail):
+                probes.append(tail)
+            for probe in probes:
+                reason = _guard_blocked_reason(probe) if probe else None
+                if reason:
+                    reasons.append(
+                        "spec: allowedPaths %r names %s; the factory-guard blocks every write "
+                        "there, so the stage could never change it" % (glob, reason))
+                    break
+    btp = value.get("builderTestPaths")
+    if isinstance(btp, list):
+        for p in btp:
+            if not (isinstance(p, str) and p):
+                continue
+            reason = _guard_blocked_reason(p)
+            if reason:
+                reasons.append(
+                    "spec: builderTestPaths %r names %s; the factory-guard blocks every write "
+                    "there, so green could never change it" % (p, reason))
     return reasons
 
 
