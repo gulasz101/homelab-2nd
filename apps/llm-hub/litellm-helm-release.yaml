@@ -519,14 +519,20 @@ spec:
         # The MLX 4-bit build was tried first and rejected: Metal out-of-memory
         # on a 60k prompt at the default GPU limit, and a dead engine after it.
         #
-        # The GPU slot (host/m1max/bin/gpu-slot.sh): a local image job unloads
-        # the model (ideogram4: 20-25 min). LM Studio then answers every request
-        # with a fast HTTP 400 "No models loaded", and the chain below moves the
-        # call. With JIT off LM Studio also serves ANY model name with whatever
-        # is loaded, so the upstream id here is a label, not a selector.
+        # GUL-2643 (2026-12-03): served by llama.cpp `llama-server` under launchd
+        # (host/m1max/bin/llama-chat.sh, 3 slots, unified 128k KV, vision via
+        # mmproj), no longer LM Studio. Same GGUF, same engine underneath.
         #
-        # Thinking is on by default. `reasoning_effort: none` turns it off on
-        # the llama.cpp engine (measured), so it is declared, never dropped.
+        # The GPU slot (host/m1max/bin/gpu-slot.sh): a local image job stops
+        # llama-server (ideogram4: 20-25 min). Every request is then refused at
+        # once, and the chain below moves the call. llama-server answers ANY
+        # model name with the model it runs, so the upstream id here is a
+        # label, not a selector.
+        #
+        # Thinking is on by default. llama-server IGNORES `reasoning_effort`
+        # (measured 2026-12-03: "none" still thought for 109 tokens), so routes
+        # that want it off send `chat_template_kwargs: {enable_thinking: false}`
+        # (LiteLLM passes unknown litellm_params through in the request body).
       - model_name: qwen3.6-35b-a3b-local
         litellm_params:
           model: openai/qwen3.6-35b-a3b
@@ -549,7 +555,8 @@ spec:
           model: openai/qwen3.6-35b-a3b
           api_base: "http://192.168.1.119:1234/v1"
           api_key: "os.environ/DUMMY_API_KEY"
-          reasoning_effort: "none"
+          chat_template_kwargs:
+            enable_thinking: false
           allowed_openai_params:
           - reasoning_effort
           timeout: 900
@@ -558,6 +565,23 @@ spec:
           max_input_tokens: 131072
           max_output_tokens: 8192
           supports_vision: true
+        # GUL-2643: Hindsight consolidation on the Max. Same model, thinking off
+        # (strict json_schema arrives as a grammar, 18/18 valid in the replay).
+        # timeout 200 s sits under Hindsight's 210 s CONSOLIDATION_LLM_TIMEOUT so
+        # a stuck call still reaches the fallback (router_settings.fallbacks:
+        # beam-ollama, then the free pool; never a paid route).
+      - model_name: hindsight-consolidation-local
+        litellm_params:
+          model: openai/qwen3.6-35b-a3b
+          api_base: "http://192.168.1.119:1234/v1"
+          api_key: "os.environ/DUMMY_API_KEY"
+          chat_template_kwargs:
+            enable_thinking: false
+          timeout: 200
+          num_retries: 0
+        model_info:
+          max_input_tokens: 131072
+          max_output_tokens: 8192
 
         # ── FreeLLMAPI free-tier pool (GUL-184 / ADR-091) ──────────────
         # GUL-184 / ADR-091 (2026-10-26): free gpt-oss-120b pool in FreeLLMAPI
@@ -787,6 +811,9 @@ spec:
         # GUL-2037: Hindsight retain + consolidation (and Bill's Hermes profile,
         # ADR-113) run on beam-ollama. A 429 from ollama.com hops to the free pool.
         - {"beam-ollama": ["auto-freellmapi"]}
+        # GUL-2643: consolidation on the M1 Max; a stopped server (image job) or
+        # a 200 s timeout moves the call to the cloud lane it used before.
+        - {"hindsight-consolidation-local": ["beam-ollama", "auto-freellmapi"]}
         # GUL-783 (2026-11-02): the fleet's executor primary is
         # deepseek-v4.1-flash-1017-ollama (GUL-769) and it appeared in no chain at
         # all, as a source or as a target. So Ollama unloads the model, the

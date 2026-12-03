@@ -2,8 +2,8 @@
 # ---------------------------------------------------------------------------
 # gpu-slot-check.sh — behaviour test for host/m1max/bin/gpu-slot.sh (GUL-1431).
 #
-# Runs the real script against a fake `lms` that keeps the loaded models in a
-# file, so it works in CI with no LM Studio. What it proves:
+# Runs the real script against a fake `launchctl` and `curl` that keep the
+# running llama-server in a file, so it works in CI with no Mac. What it proves:
 #   1. begin unloads the model, end loads it back, exactly one instance
 #   2. begin waits for a generating model to go idle (drain), and still
 #      unloads when the drain times out (images win)
@@ -20,6 +20,11 @@
 #  13. run: waits while an image-studio job (begin/end, no lock) holds the slot
 #  14. run: a stale job lock (dead owner) is cleared
 #  15. run: end still runs when the job is killed
+#      (the fake launchctl keeps a 2 s teardown window after bootout, in which
+#      bootstrap fails with 5 like the real one, so every end/use/release here
+#      also proves the retry)
+#  16. llama-chat.sh: default model with its mmproj, resident file wins,
+#      a missing model exits 78 (launchd does not crash-loop on success codes)
 #
 # Exit 0 = all good. Exit 1 = at least one check failed.
 # ---------------------------------------------------------------------------
@@ -40,39 +45,48 @@ BASH4=$(awk '{ if ($0 !~ /^[[:space:]]*#/ && $0 ~ /declare -A|mapfile|readarray|
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-# Fake lms. State file: one line per loaded instance, "identifier status".
-# `load` appends (like the real one, a second load makes a second instance),
-# and sleeps a little so a race between two loads has a window to show up.
-cat >"$WORK/lms" <<'FAKE'
+# Fake launchctl + curl (GUL-2643: llama-server under launchd, not LM Studio).
+# State file: one line per running server, "alias status". `bootstrap` starts
+# one after a second (a window for races) and, like launchd, refuses a label
+# that is already loaded; the alias comes from the resident file like the real
+# llama-chat.sh. `bootout` stops it. curl answers /slots from the state file.
+cat >"$WORK/launchctl" <<'FAKE'
 #!/bin/bash
-S="$FAKE_LMS_STATE"
-touch "$S"
+S="$FAKE_STATE"; touch "$S"
+# Like launchd, bootout returns at once but the job lingers for a moment
+# ($S.teardown): print still finds it, and bootstrap fails with 5.
+if [ -f "$S.teardown" ] && [ $(( $(date +%s) - $(cat "$S.teardown") )) -ge 2 ]; then rm -f "$S.teardown"; fi
 case "$1" in
-  ps)
-    python3 - "$S" <<'PY'
-import json, sys
-rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
-print(json.dumps([{"identifier": r[0], "status": r[1]} for r in rows]))
-PY
-    ;;
-  load)
-    shift; ident=""
-    while [ $# -gt 0 ]; do [ "$1" = "--identifier" ] && ident="$2"; shift; done
+  print) { grep -q . "$S" || [ -f "$S.teardown" ]; } && exit 0; exit 113 ;;
+  bootstrap)
+    [ -f "$S.teardown" ] && { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
+    ( set -o noclobber; : >"$S.booting" ) 2>/dev/null || exit 37
+    if grep -q . "$S"; then rm -f "$S.booting"; exit 37; fi
     sleep 1
-    if grep -q "^$ident " "$S"; then echo "$ident:2 idle" >>"$S"; else echo "$ident idle" >>"$S"; fi
-    echo "load" >>"$S.calls"
-    ;;
-  unload)
-    grep -v "^$2 " "$S" >"$S.tmp"; mv "$S.tmp" "$S"
-    echo "unload" >>"$S.calls"
-    ;;
+    k='' a=''
+    [ -f "$GPU_SLOT_STATE_DIR/resident" ] && read -r k a _ <"$GPU_SLOT_STATE_DIR/resident"
+    echo "${a:-${k:-$GPU_SLOT_MODEL_KEY}} idle" >>"$S"; rm -f "$S.booting"
+    echo "load" >>"$S.calls" ;;
+  kickstart) exit 113 ;;
+  bootout) grep -q . "$S" && date +%s >"$S.teardown"; : >"$S"; echo "unload" >>"$S.calls" ;;
 esac
 FAKE
-chmod +x "$WORK/lms"
+cat >"$WORK/curl" <<'FAKE'
+#!/bin/bash
+S="$FAKE_STATE"; touch "$S"
+line=$(head -n 1 "$S")
+[ -n "$line" ] || { printf '\n000'; exit 7; }
+case "$line" in
+  *generating) printf '[{"id":0,"is_processing":true}]\n200' ;;
+  *) printf '[{"id":0,"is_processing":false}]\n200' ;;
+esac
+FAKE
+chmod +x "$WORK/launchctl" "$WORK/curl"
 
-export LMS="$WORK/lms" FAKE_LMS_STATE="$WORK/state" \
-  GPU_SLOT_STATE_DIR="$WORK/slot" GPU_SLOT_LOG="$WORK/slot.log" \
-  GPU_SLOT_MODEL_KEY="saluki-27b" GPU_SLOT_POLL_SECS=1 GPU_SLOT_DRAIN_SECS=3
+export LAUNCHCTL="$WORK/launchctl" CURL="$WORK/curl" FAKE_STATE="$WORK/state" \
+  GPU_SLOT_STATE_DIR="$WORK/slot" GPU_SLOT_LOG="$WORK/slot.log" LAUNCH_DOMAIN="gui/501" \
+  GPU_SLOT_MODEL_KEY="saluki-27b" GPU_SLOT_POLL_SECS=1 GPU_SLOT_DRAIN_SECS=3 GPU_SLOT_LOAD_WAIT_SECS=10
+mkdir -p "$WORK/slot"
 S="$WORK/state"
 slot() { bash "$TARGET" "$@"; }
 instances() { grep -c . "$S" 2>/dev/null || true; }
@@ -217,5 +231,25 @@ sleep 2; kill -TERM "$r"; wait "$r" 2>/dev/null
 sleep 2
 [ "$(instances)" = "1" ] && [ ! -f "$WORK/slot/image-job" ] && [ ! -d "$WORK/slot/job.lock" ] \
   && pass "a killed run still ends the slot" || fail "killed run left: $(instances) loaded, $(ls "$WORK/slot")"
+
+# 16. llama-chat.sh launcher
+CHAT="$HERE/bin/llama-chat.sh"
+M="$WORK/models"; mkdir -p "$M"; : >"$M/qwen3.6-35b-a3b.gguf"; : >"$M/qwen3.6-35b-a3b.mmproj.gguf"; : >"$M/flint.gguf"
+rm -f "$WORK/slot/resident"
+out=$(LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" | tail -n 1)
+case "$out" in
+  *"-m $M/qwen3.6-35b-a3b.gguf -a qwen3.6-35b-a3b -c 131072 -np 3 --kv-unified"*"--port 1234 --mmproj $M/qwen3.6-35b-a3b.mmproj.gguf") pass "llama-chat runs the default qwen with its vision projector" ;;
+  *) fail "llama-chat default args: $out" ;;
+esac
+echo "flint flint 65536 1" >"$WORK/slot/resident"
+out=$(LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" | tail -n 1)
+case "$out" in
+  *"-m $M/flint.gguf -a flint -c 65536 -np 1 "*) case "$out" in *mmproj*) fail "llama-chat added an mmproj flint does not have" ;; *) pass "llama-chat follows the resident file" ;; esac ;;
+  *) fail "llama-chat resident args: $out" ;;
+esac
+echo "nope nope 1 1" >"$WORK/slot/resident"
+LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" >/dev/null 2>&1; rc=$?
+[ "$rc" = "78" ] && pass "llama-chat exits 78 on a missing model" || fail "llama-chat missing model rc=$rc"
+rm -f "$WORK/slot/resident"
 
 exit "$RC"
