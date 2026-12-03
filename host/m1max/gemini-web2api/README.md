@@ -62,6 +62,22 @@ to the Max and executes that file. It is silent while healthy and speaks on chan
 - cookie pool re-import, paid-tier canary, and a canary attributed by request-log id (the `ts`
   field in that log drifts behind the host clock, so it is useless as a key).
 
+**One escalation per failure class, and the owner action in the line.** A fault worth a human is
+printed as `raise_fault()` output, and only when it is new: the first sighting speaks, repeats are
+silent, the re-nag comes after 24 h carrying the age ("broken for 1 d 1 h"), and a week-old fault
+re-escalates once. The message names what to do, not what broke — e.g. a jar Google answers with a
+redirect is `signed_out`, not "untrusted", and says *open Firefox, sign in to gemini.google.com,
+quit it after the page loads*. Each such message ends with a machine line for the Air wrapper:
+
+```
+ESCALATE <class> | <owner action> | <message>
+```
+
+`zeroclaw_cookie_guard_remote.sh` (Air, outside this repo) strips those lines from the chat text and
+hands them to `zeroclaw_guard_escalate.py`, which files **one Paperclip issue per class** and
+comments on the open one on later sightings. That is why the same sentence no longer appears in
+Mattermost every 30 minutes: the daily re-nag updates the issue, it does not re-announce in chat.
+
 **The re-import decision fingerprints session cookies only.** `SID`, `HSID`, `SSID`, `APISID`,
 `SAPISID`, `__Secure-1PSID` and `__Secure-1PAPISID` decide whether this is the same login;
 `__Secure-1PSIDTS` and `__Secure-1PSIDCC` are refreshed by Firefox on every google.com touch and
@@ -129,6 +145,27 @@ ssh m1max 'python3 ~/homelab/gemini-web2api-guard/manual-import.py'          # i
 It prints cookie counts, entry ids and the `/check` verdict — never a cookie or a token. Exit `0`
 imported and validated, `2` candidate failed `/check` (dropped, old pool untouched), `1` nothing to
 import.
+
+### What the harvested jar must carry
+
+The whole browser login, not a shortlist. `harvest_firefox()` takes every live `%google.com` row
+from `moz_cookies` and dedupes by name, most specific host winning (`gemini.google.com` >
+`accounts.google.com` > `ogs.google.com` > other google subdomains > `.google.com`). The nine `WANT`
+names are the **gate** — fewer than six and it is not a login, so nothing is offered — never the
+payload: the jar is what `/check` sees, and a jar missing `LSID`, `__Host-GAPS` or gemini's own
+`OSID`/`COMPASS` is answered with a redirect to the login page.
+
+Measured on the live login, 2026-12-03 01:20, same DB in the same minute:
+
+| jar | cookies | replay at `gemini.google.com/app` |
+| --- | --- | --- |
+| the pre-GUL-2577 harvest (`.google.com` names only) | 9 | 302 → `accounts.google.com/v3/signin` |
+| this one | 28 | `gemini.google.com/app`, signed in |
+
+Which is the whole 13-day "the pool rejects the cookie" story: the guard was presenting an
+incomplete jar, so a perfectly good login failed `/check` and the failure path retired it. If a
+signed-out verdict ever appears while the browser is demonstrably logged in, suspect the harvest
+before the session. `gemini-guard-harvest-check.py` pins the behaviour.
 
 ## Health checks must use `GET /`
 

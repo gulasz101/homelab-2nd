@@ -861,8 +861,37 @@ def db_decision(st, current, n_valid=0):
     return True, "db-changed", None
 
 
+def _host_rank(host):
+    """How specific a cookie host is. Lower wins when the same name appears twice.
+
+    `.google.com` is the broadest host in the jar, so it loses to every exact host:
+    a browser signs the same `OSID` on `.google.com`, `accounts.google.com` and
+    `gemini.google.com`, and the gemini-scoped one is what the app actually checks.
+    """
+    h = (host or "").lower()
+    for i, exact in enumerate(("gemini.google.com", "accounts.google.com", "ogs.google.com")):
+        if h == exact:
+            return i
+    if h.endswith(".google.com") and h != ".google.com":
+        return 10          # some other google subdomain: more specific than the bare domain
+    if h == ".google.com":
+        return 20          # broadest
+    return 30
+
+
 def harvest_firefox():
-    """Return a 'k=v; ...' cookie string from the Firefox profile, or None."""
+    """Return a 'k=v; ...' cookie string from the Firefox profile, or None.
+
+    Every live `%google.com` cookie goes in, not just `WANT`. GUL-2577 measured this on a
+    fresh owner login: the old harvest emitted 9 cookies (only the `.google.com` names) and
+    `/check` answered "redirected to the login page", while the same DB — same minute, with
+    the host-scoped cookies kept — emitted 28 and validated. So `WANT` is only the gate
+    ("is this a login at all"), never the payload; dropping `LSID`, `__Host-GAPS`,
+    gemini's `OSID`/`COMPASS` makes a good login look signed out and got it deleted.
+
+    Where one name exists on several hosts the most specific host wins (see `_host_rank`),
+    because a cookie header cannot carry the same name twice and mean both.
+    """
     src = cookie_db()
     if not src:
         return None
@@ -874,8 +903,9 @@ def harvest_firefox():
         except Exception:
             pass
         con = sqlite3.connect(tmp)
-        rows = dict(con.execute(
-            "SELECT name, value FROM moz_cookies WHERE host LIKE '%google.com'").fetchall())
+        rows = con.execute(
+            "SELECT name, value, host FROM moz_cookies WHERE host LIKE '%google.com'"
+        ).fetchall()
         con.close()
     except Exception:
         return None
@@ -883,9 +913,16 @@ def harvest_firefox():
         for f in (tmp, tmp + "-wal"):
             if os.path.exists(f):
                 os.remove(f)
-    if len([w for w in WANT if rows.get(w)]) < 6:
+    best = {}
+    for name, value, host in rows:
+        if not name or not value:
+            continue
+        rank = _host_rank(host)
+        if name not in best or rank < best[name][0]:
+            best[name] = (rank, value)
+    if len([w for w in WANT if w in best]) < 6:
         return None
-    return "; ".join("%s=%s" % (w, rows[w]) for w in WANT if rows.get(w))
+    return "; ".join("%s=%s" % (n, best[n][1]) for n in sorted(best))
 
 
 def fingerprint(ck):
