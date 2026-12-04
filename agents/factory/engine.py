@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -908,6 +909,8 @@ class Engine:
 
     def step(self, st: dict) -> None:
         phase = st["phase"]
+        if phase == "stalled" and self.try_resume(st):
+            phase = st["phase"]
         if phase == "queued":
             self.step_queued(st)
         elif phase in STAGE_PHASES:
@@ -942,7 +945,10 @@ class Engine:
         if st.get("worktree") != worktree:
             st["worktree"] = worktree
             self.save(st)
-        problem = self.baseline_problem(st)
+        # A resume checks the baseline on the commit the branch was cut from: the branch
+        # head already carries the red commit, which would prove nothing (GUL-2645).
+        ref = st.pop("baselineRef", "")
+        problem = self.baseline_problem(st, ref)
         if problem:
             # No stage ever ran: there is no stage to investigate, so no [stall] wake issue
             # is filed. The blocked work order, with its unblock note owned by the stall
@@ -952,6 +958,11 @@ class Engine:
         self.ensure_workspace(st)
         inv = inventory(worktree, self.spec(st), self.cfg.get("docsUrl", ""))
         st["inventory"] = inv["rows"]
+        if st.get("resumes") and self.docs_ready_covers(st, inv["rows"]):
+            # The librarian already ran for this work order and its record covers the
+            # libraries the new revision puts in scope: go straight to red (GUL-2645).
+            self.enter(st, "red")
+            return
         if all(r["status"] == "ok" for r in inv["rows"]):
             st["docsReady"] = ready_rows_from_inventory(inv["rows"])
             self.would("write the docs-ready document and start red")
@@ -960,14 +971,18 @@ class Engine:
         else:
             self.enter(st, "librarian")
 
-    def baseline_problem(self, st: dict) -> str:
+    def baseline_problem(self, st: dict, ref: str = "") -> str:
         """GUL-2228: an AC whose check already reports PASS on the base tree proves nothing.
         The engine runs the same check the red stage will, on the tree it just cut at
         `baseSha`, and stalls the order as SPEC-WRONG before any stage issue exists.
         A check that cannot run yet (no script, a setup error) is not a PASS, and a
         check-baseline that could not be trusted (exit 2) is no proof of a bad spec:
         both start the order as it always started."""
-        res = run_factory(["check-baseline", "--repo", st["worktree"], "--spec", st["specFile"]])
+        tree, cleanup = self.tree_at(st, ref)
+        try:
+            res = run_factory(["check-baseline", "--repo", tree, "--spec", st["specFile"]])
+        finally:
+            cleanup()
         if res.ok:
             return ""
         if res.code != 1 or not res.reasons:
@@ -978,6 +993,37 @@ class Engine:
                 "anything. Amend the spec's AC checks so they fail on the base (a person decides: "
                 "the frozen spec is never changed by a model)."
                 % (st["baseSha"][:12], "; ".join(res.reasons)))
+
+    def tree_at(self, st: dict, ref: str):
+        """(the tree a check runs in, its cleanup). With no `ref` that is the work order's own
+        worktree. On a resume the branch head already holds the red commit, so the baseline is
+        checked in a throw-away detached worktree at `baseSha` instead (GUL-2645)."""
+        wt = st["worktree"]
+        if not ref or git(wt, "rev-parse", "HEAD", check=False).strip() == ref:
+            return wt, (lambda: None)
+        path = os.path.join(state_dir(), "%s.base-%s" % (st["workOrder"], ref[:12]))
+        self.would("git worktree add --detach %s %s" % (path, ref[:12]))
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        git(wt, "worktree", "prune", check=False)
+        git(wt, "worktree", "add", "--detach", path, ref)
+
+        def cleanup() -> None:
+            git(wt, "worktree", "remove", "--force", path, check=False)
+            shutil.rmtree(path, ignore_errors=True)
+
+        return path, cleanup
+
+    @staticmethod
+    def docs_ready_covers(st: dict, rows: list) -> bool:
+        """Whether the docs-ready record already covers every library now in scope. A resume
+        that is covered goes straight to red: re-running the librarian would only rewrite the
+        same document."""
+        if not st.get("docsReady"):
+            return False
+        have = {norm_lib(r.get("library")) for r in st.get("docsReady") or []}
+        need = {norm_lib(r.get("library")) for r in rows if r.get("library")}
+        return need <= have
 
     def ensure_worktree(self, clone: str, path: str, branch: str, base_sha: str) -> None:
         if os.path.isdir(path):
@@ -1193,7 +1239,11 @@ class Engine:
 
     def brief(self, st: dict, stage: str, rows: list) -> str:
         spec = self.spec(st)
-        parts = [recall_section(self.cfg, st, stage, spec)]
+        parts = []
+        resume = self.resume_section(st, stage)
+        if resume:
+            parts.append(resume)
+        parts.append(recall_section(self.cfg, st, stage, spec))
         if stage == "librarian":
             parts.append("## Docs ready\nThe libraries in scope and what the docs index has for "
                          "them:\n\n" + inventory_table(st.get("inventory") or []))
@@ -2086,7 +2136,8 @@ class Engine:
         TEST-WRONG reruns red / CODE-WRONG gives the stage one attempt on the stronger
         model -> a human. At most `maxInvestigations` per order, so it cannot loop.
         """
-        done = [i for i in st.get("investigations") or [] if i.get("verdict")]
+        done = [i for i in st.get("investigations") or []
+                if i.get("verdict") and not i.get("superseded")]
         limit = int(self.cfg.get("maxInvestigations", 2))
         if stage in ("investigate", "librarian") or "investigate" not in (self.cfg.get("stages") or {}):
             self.stall(st, sentence)
@@ -2107,7 +2158,10 @@ class Engine:
     def investigation_section(self, st: dict, stage: str) -> str:
         """For the Investigator: the stuck stage and its failed attempts. For the retried
         stage: the verdict and the advice."""
-        inv = (st.get("investigations") or [None])[-1]
+        # A resume supersedes the investigations of the previous spec revision: they judged
+        # a spec that no longer exists (GUL-2645).
+        live = [i for i in st.get("investigations") or [] if not i.get("superseded")]
+        inv = (live or [None])[-1]
         if not inv:
             return ""
         if stage == "investigate":
@@ -2205,13 +2259,146 @@ class Engine:
         issue = unwrap(self.api.post("/companies/%s/issues" % st["companyId"], {
             "title": "[stall] %s %s" % (st["workOrder"], st.get("title", "")[:110]),
             "description": "The factory engine stalled **%s** and the stall ladder is spent.\n\n%s\n\n"
-                           "Decide: fix the spec, file a follow-up, or cancel the order. The work order "
-                           "is `blocked` with an unblock note owned by you." % (st["workOrder"], sentence),
+                           "Decide: fix the spec, file a follow-up, or cancel the order. %s. "
+                           "The work order is `blocked` with an unblock note owned by you."
+                           % (st["workOrder"], sentence, RESUME_HINT),
             "status": "todo", "priority": st.get("priority") or "medium",
             "projectId": st["projectId"], "assigneeAgentId": owner}), "issue")
         wakes = {today: int(wakes.get(today) or 0) + 1}
         write_json_atomic(path, wakes)
         st["wake"] = {"sent": True, "issue": issue.get("identifier") or issue.get("id")}
+
+    # -- resume on a new spec revision (GUL-2645) -------------------------
+    def try_resume(self, st: dict) -> bool:
+        """A stalled order whose spec a person fixed runs again under the same GUL number.
+
+        Same state file, same branch, same `baseSha`: only the frozen spec follows the new
+        revision. Returns True when the order resumed, so `step()` dispatches the new phase.
+        """
+        if st.get("phase") != "stalled":
+            return False
+        rev, problem = self.resume_problem(st)
+        if not rev:
+            return False  # nothing new was accepted: the stall waits, silently
+        if problem:
+            self.refuse_resume(st, rev, problem)
+            return False
+        if not self.apply:
+            self.note("would-resume")
+        self.resume_order(st, rev)
+        return True
+
+    def resume_problem(self, st: dict):
+        """(None, "") when nothing new was accepted, (rev, why) when the revision cannot
+        resume this order, (rev, "") when it can."""
+        wid = st["workOrderId"]
+        doc = unwrap(self.api.document(wid, "spec"), "document")
+        rev = doc.get("latestRevisionId") or doc.get("revisionId")
+        body = doc.get("body")
+        if not rev or rev == st.get("specRevisionId") or not isinstance(body, str):
+            return None, ""
+        cards = spec_gate_cards(self.api.interactions(wid))
+        if not spec_gate_accepted(cards, rev):
+            return None, ""  # no human accept on this revision: silent, as today
+        if [it for it in cards if spec_gate_targets(it, rev) and it.get("resolvedByAgentId")]:
+            return None, ""  # an agent may not gate the spec: a person has to accept it again
+        done = len(st.get("resumes") or [])
+        limit = int(self.cfg.get("maxResumes", 2))
+        if done >= limit:
+            return rev, ("this work order already resumed %d time(s) and maxResumes is %d, so "
+                         "revision %s does not resume it." % (done, limit, rev))
+        if (st.get("pr") or {}).get("number"):
+            return rev, ("the work order has an open PR #%s and a resume would fight it: merge or "
+                         "close the PR first." % (st["pr"] or {}).get("number"))
+        spec, why = resume_spec(body)
+        if why:
+            return rev, "spec revision %s cannot resume it: %s" % (rev, why)
+        if str(spec.get("repo") or "") != st["repo"]:
+            return rev, ("spec revision %s names the repo %s, not %s, and a resume stays on the "
+                         "same repo, branch and base." % (rev, spec.get("repo"), st["repo"]))
+        if str(spec.get("base") or "") != st["base"]:
+            return rev, ("spec revision %s names the base branch %r, not %r, and the branch was "
+                         "cut from %r: the baseline would check the wrong tree."
+                         % (rev, spec.get("base"), st["base"], st["base"]))
+        return rev, ""
+
+    def refuse_resume(self, st: dict, rev: str, why: str) -> None:
+        """One comment per refused revision (tracked next to the state files), so the owner
+        learns why without a nag on every tick."""
+        path = resume_refused_path()
+        seen = read_json(path, {})
+        if not isinstance(seen, dict):
+            seen = {}
+        if seen.get(st["workOrder"]) == rev:
+            return
+        self.would("comment on %s about refused spec revision %s" % (st["workOrder"], rev))
+        self.comment(st["workOrderId"], resume_refusal_text(st, rev, why))
+        seen[st["workOrder"]] = rev
+        write_json_atomic(path, seen)
+
+    def resume_order(self, st: dict, rev: str) -> None:
+        """The resume itself: the same work order, state file and branch, on a new revision."""
+        doc = unwrap(self.api.document(st["workOrderId"], "spec"), "document")
+        body = doc.get("body") or ""
+        old = st.get("specRevisionId") or "unknown"
+        kept = os.path.join(state_dir(), "%s.spec.%s.md" % (st["workOrder"], old))
+        self.would("keep the old spec as %s and resume on spec revision %s"
+                   % (os.path.basename(kept), rev))
+        if not os.path.exists(kept) and os.path.exists(st["specFile"]):
+            with open(st["specFile"], "r", encoding="utf-8") as fh:
+                write_text_atomic(kept, fh.read())
+        write_text_atomic(st["specFile"], body)
+        self.supersede_attempts(st, rev)
+        if os.path.isdir(st.get("worktree") or ""):
+            # A worktree that vanished is re-cut by step_queued; there is nothing to stash.
+            self.set_aside_worktree(st, "before resuming on spec revision %s" % rev)
+        st.setdefault("resumes", []).append({"fromRevision": old, "toRevision": rev, "at": iso()})
+        st["specRevisionId"] = rev
+        st["ladder"] = (st.get("ladder") or 0) + 1
+        st["strongStage"] = None
+        st["baselineRef"] = st.get("baseSha") or ""
+        st["phase"] = "queued"
+        st["stallReason"] = ""
+        st["notice"] = {"status": "todo", "executionPolicy": None,
+                        "comment": resume_text(st, old, rev)}
+        st["noticeSent"] = False
+        self.save(st)
+        self.note("resumed", "queued")
+        self.finish(st)  # the work order goes back to `todo` with the resume comment
+
+    def supersede_attempts(self, st: dict, rev: str) -> None:
+        """The attempts of the previous revision never finished: they are closed as
+        `superseded`, which is not a failure, so they use no attempt of the new one."""
+        for row in st.get("stages") or []:
+            if row.get("result") != "pending":
+                continue
+            self.would("supersede %s" % row.get("identifier"))
+            self.api.patch_issue(row["issueId"], {"assigneeAgentId": None, "status": "cancelled"})
+            self.comment(row["issueId"], supersede_text(row, rev))
+            row.update({"result": "superseded",
+                        "reasons": ["superseded by spec revision " + rev],
+                        "finishedAt": iso()})
+        for inv in st.get("investigations") or []:
+            if inv.get("verdict"):
+                inv["superseded"] = rev  # the ladder it counted is spent on the old revision
+        self.save(st)
+
+    def resume_section(self, st: dict, stage: str) -> str:
+        """The red brief after a resume: the red commit is already on the branch."""
+        if stage != "red" or not st.get("resumes"):
+            return ""
+        last = st["resumes"][-1]
+        lines = ["## Resumed on a new spec revision",
+                 "This work order resumed on spec revision `%s` (it ran `%s` before). The frozen "
+                 "spec now holds the new revision; the old one is kept next to the state file. "
+                 "The stage attempts of the previous revision are `superseded` and their issues "
+                 "are closed; uncommitted leftovers are in a git stash."
+                 % (last.get("toRevision"), last.get("fromRevision"))]
+        if st.get("redSha"):
+            lines.append("The red commit is already on the branch: `%s` (%s). Do not amend it: "
+                         "re-run the red check on it (`bash scripts/check.sh`, or the spec's AC "
+                         "checks) and hand back." % (st["redSha"][:12], st["redSha"]))
+        return "\n".join(lines)
 
     # -- terminal phases ---------------------------------------------------------
     def stall(self, st: dict, sentence: str, wake: bool = True) -> None:
@@ -2228,8 +2415,8 @@ class Engine:
         if wake and not st.get("wake"):
             self.wake_owner(st, sentence)
         st["notice"] = {"status": "blocked", "executionPolicy": None, "comment": sentence,
-                        "unblockDescriptor": {"owner": {"agentId": owner}, "action": (
-                            "Decide the stalled work order %s: %s" % (st["workOrder"], sentence))[:500]}}
+                        "unblockDescriptor": {"owner": {"agentId": owner},
+                                              "action": stall_action(st["workOrder"], sentence)}}
         self.save(st)
         self.note("stalled")
         self.finish(st)
@@ -2426,6 +2613,53 @@ SPEC_GATE_PREFIX = "spec-gate:"
 # `done` and `cancelled` are finished work — a card still lying around must never reopen
 # them — and everything else, `blocked` included, is an order the owner is waiting on.
 PICKUP_STATUSES = ("backlog", "todo", "in_progress", "in_review", "blocked")
+
+
+def resume_refused_path() -> str:
+    return os.path.join(state_dir(), "resume-refused.json")
+
+
+RESUME_HINT = ("To resume it without re-filing: fix the spec document, accept a new spec revision "
+               "on a `spec-gate` card, then set the work order back to `in_review` — the engine "
+               "resumes the same work order on that revision")
+
+
+def stall_action(work_order: str, sentence: str) -> str:
+    """The stall's unblock note: the way back is the first thing in it, so truncation keeps it."""
+    return one_line("%s (work order %s). Then decide the stall: %s"
+                    % (RESUME_HINT, work_order, sentence), 500)
+
+
+def resume_spec(body: str):
+    """(the spec, "") or ({}, why it fails lint): a resume lints the new revision itself."""
+    value, reasons = factory.extract_json_block(body, "spec")
+    if not reasons:
+        reasons = factory.validate_spec(value, False)
+    if reasons:
+        return {}, "it fails spec lint: %s" % "; ".join(reasons)
+    return value, ""
+
+
+def resume_text(st: dict, old: str, new: str) -> str:
+    return ("The factory engine resumed this work order on spec revision %s (it ran %s). Same "
+            "work order, same state file, same branch %s: the frozen spec now holds the new "
+            "revision and the old one is kept next to the state file. The stage attempts of the "
+            "previous revision are closed as superseded, and uncommitted leftovers are in a git "
+            "stash." % (new, old, st.get("branch") or ""))
+
+
+def supersede_text(row: dict, rev: str) -> str:
+    return one_line(
+        "engine: superseded by spec revision %s — the work order resumed on that revision, so "
+        "this %s attempt is closed without counting as a failure. The new attempts start on the "
+        "same branch." % (rev, row.get("stage") or "stage"), 900)
+
+
+def resume_refusal_text(st: dict, rev: str, why: str) -> str:
+    return one_line(
+        "engine: spec revision %s did not resume work order %s — a resume keeps the same work "
+        "order, branch and base, and that revision cannot: %s If that revision should run, "
+        "re-file the work as a new work order." % (rev, st["workOrder"], why), 1200)
 
 
 def spec_gate_cards(interactions: list) -> list:
