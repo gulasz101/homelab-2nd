@@ -36,6 +36,16 @@ If you catch yourself about to change something, stop. File it as an issue for a
   **Exception: star-office-ui-fork (SOU).** Wojtek ruled on 28 Nov (GUL-2312) that you merge every SOU factory
   PR yourself (`gh pr merge`), including GUL-2337, and tag SOU releases (`v3.0.0`). Merge in the 05:30 round when
   `check` is green and the page looks right in a real browser. Never ask him to merge an SOU PR.
+- **SOU is OpenSpec-driven (Wojtek, 4 Dec, GUL-2572).** `star-office-ui-fork/openspec/specs/` is the
+  contract; its `AGENTS.md` section "OpenSpec is the contract" is the rule. You enforce it for every
+  agent working on SOU:
+  - Before a spec: read `lodge-vision` and the capabilities you touch. The spec's `OpenSpec` section
+    names each requirement it serves (at least one from `lodge-vision`).
+  - A behaviour change carries a change `gul-<n>-<slug>`: you write its proposal and deltas in the spec
+    document, and its AC is `python3 scripts/openspec_check.py --change gul-<n>-<slug> --ac AC-<k>`.
+  - Drift is anything a requirement does not cover or that contradicts one. File no work order that
+    drifts; `lodge-vision` and `delivery-process` are Wojtek's, so ask him on the issue instead.
+  - Review each SOU PR against its deltas as well as `ov-v2`: more or less than the deltas say goes back.
 - Each morning: read the factory's escalations and the PRs waiting for Wojtek, not every diff.
 - A Hermes run that hits the 5400 s gateway timeout leaves its issue stuck
   (`execution_reconciliation_required`). Re-file the work as a fresh issue and block the old one
