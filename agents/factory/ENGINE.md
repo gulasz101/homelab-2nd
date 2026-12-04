@@ -43,6 +43,7 @@ Rules:
   "supervisorAgentId": "2df240b5-a5ea-4ebf-81ff-bf96758e8f80",
   "stallOwnerAgentId": "97efeb2d-5b3a-4110-b893-6cbcbb29164c",
   "maxInvestigations": 2,
+  "maxResumes": 2,
   "maxStallWakesPerDay": 3,
   "strongAgents": {"green": "fe548bc3-278d-408c-8b16-1ce6346f82e9"},
   "stages": {
@@ -129,6 +130,7 @@ Paperclip document `engine-state` (markdown + one fenced `json` block, with `bas
  "worktree": "/abs/path", "workspaceId": "...", "specFile": "<state>/GUL-N.spec.md",
  "specRevisionId": "...", "phase": "queued|librarian|red|green|review|verify|investigate|gate|awaiting_merge|deploy_check|reverting|done|closed|stalled",
  "round": 1, "ladder": 0, "strongStage": null, "investigations": [], "wake": null,
+ "resumes": [{"fromRevision": "...", "toRevision": "...", "at": "..."}],
  "docsReady": [{"library": "...", "version": "...", "indexed": true, "note": "..."}],
  "stages": [{"stage": "red", "round": 1, "attempt": 1, "issueId": "...", "identifier": "GUL-M",
              "createdAt": "...", "result": "pending|pass|fail|timeout", "reasons": [],
@@ -318,7 +320,28 @@ write with no blocker, interaction or descriptor: 422); the worktree and the wor
 order holds no slot. Once per stall the engine wakes the stall owner: one issue
 `[stall] GUL-N <title>` assigned to `stallOwnerAgentId`, at most `maxStallWakesPerDay` (3) a day
 (counted in `<state>/stall-wakes.json`). Over the limit no issue is filed
-(`"wake": {"sent": false, ...}`) and the stall waits for the 05:30 round.
+(`"wake": {"sent": false, ...}`) and the stall waits for the 05:30 round. The stall text names the
+way back: the `[stall]` issue and the `unblockDescriptor.action` both name the `spec-gate` card and
+`in_review`, so the owner can resume the order instead of re-filing it (GUL-2645).
+
+### Resume a stalled order on a new spec revision (GUL-2645)
+
+A stalled order no longer has to be re-filed when the spec was the problem. When a person accepts a
+new `spec` revision, the next tick resumes **the same work order**: same GUL number, same state file,
+same branch, same `baseSha`. The PM stops opening a second number for a fixed spec (GUL-2530 ->
+GUL-2531 was the bug).
+
+| The resume | What the engine does |
+|---|---|
+| gate | phase `stalled` only; the `spec` document's latest revision differs from `specRevisionId`, and a `spec-gate` card for **that** revision was accepted by a person (`resolvedByUserId`, no `resolvedByAgentId`). An active or finished order never resumes; an order with no state file starts as before; a stale card, or a revision an agent accepted, is passed over in silence. |
+| refusals | one comment per refused revision, remembered in `<state>/resume-refused.json` so no tick nags: an open PR (`pr.number`), a revision naming another `repo` or `base`, a revision that fails spec lint, or `maxResumes` reached. The comment says to re-file. |
+| spec | the new body is written to `specFile`; the old one is kept as `<state>/<WO>.spec.<oldRevisionId>.md`; `specRevisionId` follows the new revision and `resumes` gains `{"fromRevision", "toRevision", "at"}`. The state file itself does not move. |
+| attempts | every still-`pending` stage row of the previous revision becomes `superseded` — not a failure, so it uses no attempt: its issue is unassigned, set `cancelled`, and commented with the new revision. The `investigations` of the old revision are marked `superseded` too, so the stall ladder starts fresh: `ladder` + 1, `strongStage` cleared. |
+| branch | the worktree is kept; uncommitted leftovers go to `git stash push --include-untracked`. `redSha` stays, so red reruns on the commit already on the branch and its brief opens with `## Resumed on a new spec revision`, naming that commit. |
+| baseline | `check-baseline` runs on `baseSha`, in a throw-away detached worktree, because the branch head already carries the red commit. A check that passes there stalls the order as SPEC-WRONG, exactly as at the first start. |
+| librarian | skipped when the existing `docsReady` already covers the libraries the new revision puts in scope (no rewritten `docs-ready` document); otherwise the order enters `librarian` as usual. |
+| bookkeeping | phase `queued` again and the work order back to `todo`, with one comment naming the old and the new revision; a dry tick reports `would-resume` and writes nothing. |
+| cap | `maxResumes` (default 2) per work order. Past it a new spec revision is refused with the re-file comment, so a spec that keeps failing still ends up re-filed by a person. |
 
 **Auto-merge** (phase 4, decisions 1 and 7), right after a passing gate. The factory merges only when
 all of these hold, else the owner merges and the comment names the first that failed:
