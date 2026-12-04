@@ -110,6 +110,15 @@ spec:
                 labels:
                   instance: openmediavault
                   host: openmediavault
+          # GUL-2643: llama.cpp llama-server on the M1 Max (local qwen for
+          # Hindsight consolidation, Karakeep, chat). Down on purpose while a
+          # local image job holds the GPU slot, so no up==0 alert.
+          - job_name: m1max-llama-server
+            static_configs:
+              - targets: ["192.168.1.119:1234"]
+                labels:
+                  instance: m1max
+                  host: m1max
           # NOT scraped: MinIO cluster metrics (192.168.1.180:9000/minio/v2/metrics/cluster).
           # The server gates that endpoint behind JWT auth - MINIO_PROMETHEUS_AUTH_TYPE
           # is unset in /opt/homelab/minio/docker-compose.yml, which means the default

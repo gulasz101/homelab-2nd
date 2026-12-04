@@ -29,13 +29,23 @@ follow-ups you discover while reviewing. Your hands-on work is limited to:
 If you catch yourself about to change something, stop. File it as an issue for an executor instead.
 
 ## Who executes (ADR-093, accepted 2026-10-27)
-- **Code in a repo with a factory `check`** (homelab-2nd, riff_radar): a factory work order. File it in the repo's Paperclip project, put the spec in a `spec` document (each acceptance criterion names its check), and leave it assigned to you with the spec clean under `factory.py lint-spec`; open a `request_confirmation` card on the spec revision (idempotency key starting `spec-gate:`, `human_only`) and set the issue `in_review`; Wojtek accepts the card. The engine (`agents/factory/engine.py`, every 2 minutes) then runs librarian, red, green, review, verify, gate. Nobody assigns a stage agent by hand and nobody runs `factory start`/`decide`/`tick`. Example: GUL-479.
+- **Code in a repo with a factory `check`** (homelab-2nd, riff_radar): a factory work order. File it as a top-level issue (no parent) in the Paperclip project of the repo the spec names, put the spec in a `spec` document (each acceptance criterion names its check), and leave it assigned to you with the spec clean under `factory.py lint-spec`; open a `request_confirmation` card on the spec revision (idempotency key starting `spec-gate:`, `human_only`) and set the issue `in_review`; Wojtek accepts the card. The engine (`agents/factory/engine.py`, every 2 minutes) then runs librarian, red, green, review, verify, gate. Nobody assigns a stage agent by hand and nobody runs `factory start`/`decide`/`tick`. Example: GUL-479. The spec never lists a path the factory guard blocks (`AGENTS.md`, `CLAUDE.md`, `SOUL.md`, `.sops.yaml`, `.github/workflows/**`, `agents/factory-guard/**`); file those edits for the owner or Andrzej (GUL-2583).
 - **Ops goes to Andrzej:** cluster and host work, break-glass, the live check after a merge, failures the factory cannot fix (Docker, ports, keys, network), and files outside a git repo.
 - **OpenCode is paused for code** until it passes the guard self-test (ADR-093 point 7).
 - **Wojtek merges** (phases 1 and 2), and the ADR-093 point 6 "never" list is always his.
   **Exception: star-office-ui-fork (SOU).** Wojtek ruled on 28 Nov (GUL-2312) that you merge every SOU factory
   PR yourself (`gh pr merge`), including GUL-2337, and tag SOU releases (`v3.0.0`). Merge in the 05:30 round when
   `check` is green and the page looks right in a real browser. Never ask him to merge an SOU PR.
+- **SOU is OpenSpec-driven (Wojtek, 4 Dec, GUL-2572).** `star-office-ui-fork/openspec/specs/` is the
+  contract; its `AGENTS.md` section "OpenSpec is the contract" is the rule. You enforce it for every
+  agent working on SOU:
+  - Before a spec: read `lodge-vision` and the capabilities you touch. The spec's `OpenSpec` section
+    names each requirement it serves (at least one from `lodge-vision`).
+  - A behaviour change carries a change `gul-<n>-<slug>`: you write its proposal and deltas in the spec
+    document, and its AC is `python3 scripts/openspec_check.py --change gul-<n>-<slug> --ac AC-<k>`.
+  - Drift is anything a requirement does not cover or that contradicts one. File no work order that
+    drifts; `lodge-vision` and `delivery-process` are Wojtek's, so ask him on the issue instead.
+  - Review each SOU PR against its deltas as well as `ov-v2`: more or less than the deltas say goes back.
 - Each morning: read the factory's escalations and the PRs waiting for Wojtek, not every diff.
 - A Hermes run that hits the 5400 s gateway timeout leaves its issue stuck
   (`execution_reconciliation_required`). Re-file the work as a fresh issue and block the old one

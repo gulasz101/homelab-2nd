@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -236,6 +237,15 @@ def lodge_token(name: str) -> str:
 # --------------------------------------------------------------------------
 # state files
 # --------------------------------------------------------------------------
+
+def read_json(path: str, default):
+    """The JSON file at `path`, or `default` when it is missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
 
 def write_json_atomic(path: str, data) -> None:
     folder = os.path.dirname(path)
@@ -899,6 +909,8 @@ class Engine:
 
     def step(self, st: dict) -> None:
         phase = st["phase"]
+        if phase == "stalled" and self.try_resume(st):
+            phase = st["phase"]
         if phase == "queued":
             self.step_queued(st)
         elif phase in STAGE_PHASES:
@@ -933,7 +945,10 @@ class Engine:
         if st.get("worktree") != worktree:
             st["worktree"] = worktree
             self.save(st)
-        problem = self.baseline_problem(st)
+        # A resume checks the baseline on the commit the branch was cut from: the branch
+        # head already carries the red commit, which would prove nothing (GUL-2645).
+        ref = st.pop("baselineRef", "")
+        problem = self.baseline_problem(st, ref)
         if problem:
             # No stage ever ran: there is no stage to investigate, so no [stall] wake issue
             # is filed. The blocked work order, with its unblock note owned by the stall
@@ -943,6 +958,11 @@ class Engine:
         self.ensure_workspace(st)
         inv = inventory(worktree, self.spec(st), self.cfg.get("docsUrl", ""))
         st["inventory"] = inv["rows"]
+        if st.get("resumes") and self.docs_ready_covers(st, inv["rows"]):
+            # The librarian already ran for this work order and its record covers the
+            # libraries the new revision puts in scope: go straight to red (GUL-2645).
+            self.enter(st, "red")
+            return
         if all(r["status"] == "ok" for r in inv["rows"]):
             st["docsReady"] = ready_rows_from_inventory(inv["rows"])
             self.would("write the docs-ready document and start red")
@@ -951,14 +971,18 @@ class Engine:
         else:
             self.enter(st, "librarian")
 
-    def baseline_problem(self, st: dict) -> str:
+    def baseline_problem(self, st: dict, ref: str = "") -> str:
         """GUL-2228: an AC whose check already reports PASS on the base tree proves nothing.
         The engine runs the same check the red stage will, on the tree it just cut at
         `baseSha`, and stalls the order as SPEC-WRONG before any stage issue exists.
         A check that cannot run yet (no script, a setup error) is not a PASS, and a
         check-baseline that could not be trusted (exit 2) is no proof of a bad spec:
         both start the order as it always started."""
-        res = run_factory(["check-baseline", "--repo", st["worktree"], "--spec", st["specFile"]])
+        tree, cleanup = self.tree_at(st, ref)
+        try:
+            res = run_factory(["check-baseline", "--repo", tree, "--spec", st["specFile"]])
+        finally:
+            cleanup()
         if res.ok:
             return ""
         if res.code != 1 or not res.reasons:
@@ -969,6 +993,37 @@ class Engine:
                 "anything. Amend the spec's AC checks so they fail on the base (a person decides: "
                 "the frozen spec is never changed by a model)."
                 % (st["baseSha"][:12], "; ".join(res.reasons)))
+
+    def tree_at(self, st: dict, ref: str):
+        """(the tree a check runs in, its cleanup). With no `ref` that is the work order's own
+        worktree. On a resume the branch head already holds the red commit, so the baseline is
+        checked in a throw-away detached worktree at `baseSha` instead (GUL-2645)."""
+        wt = st["worktree"]
+        if not ref or git(wt, "rev-parse", "HEAD", check=False).strip() == ref:
+            return wt, (lambda: None)
+        path = os.path.join(state_dir(), "%s.base-%s" % (st["workOrder"], ref[:12]))
+        self.would("git worktree add --detach %s %s" % (path, ref[:12]))
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        git(wt, "worktree", "prune", check=False)
+        git(wt, "worktree", "add", "--detach", path, ref)
+
+        def cleanup() -> None:
+            git(wt, "worktree", "remove", "--force", path, check=False)
+            shutil.rmtree(path, ignore_errors=True)
+
+        return path, cleanup
+
+    @staticmethod
+    def docs_ready_covers(st: dict, rows: list) -> bool:
+        """Whether the docs-ready record already covers every library now in scope. A resume
+        that is covered goes straight to red: re-running the librarian would only rewrite the
+        same document."""
+        if not st.get("docsReady"):
+            return False
+        have = {norm_lib(r.get("library")) for r in st.get("docsReady") or []}
+        need = {norm_lib(r.get("library")) for r in rows if r.get("library")}
+        return need <= have
 
     def ensure_worktree(self, clone: str, path: str, branch: str, base_sha: str) -> None:
         if os.path.isdir(path):
@@ -1184,7 +1239,11 @@ class Engine:
 
     def brief(self, st: dict, stage: str, rows: list) -> str:
         spec = self.spec(st)
-        parts = [recall_section(self.cfg, st, stage, spec)]
+        parts = []
+        resume = self.resume_section(st, stage)
+        if resume:
+            parts.append(resume)
+        parts.append(recall_section(self.cfg, st, stage, spec))
         if stage == "librarian":
             parts.append("## Docs ready\nThe libraries in scope and what the docs index has for "
                          "them:\n\n" + inventory_table(st.get("inventory") or []))
@@ -2077,7 +2136,8 @@ class Engine:
         TEST-WRONG reruns red / CODE-WRONG gives the stage one attempt on the stronger
         model -> a human. At most `maxInvestigations` per order, so it cannot loop.
         """
-        done = [i for i in st.get("investigations") or [] if i.get("verdict")]
+        done = [i for i in st.get("investigations") or []
+                if i.get("verdict") and not i.get("superseded")]
         limit = int(self.cfg.get("maxInvestigations", 2))
         if stage in ("investigate", "librarian") or "investigate" not in (self.cfg.get("stages") or {}):
             self.stall(st, sentence)
@@ -2098,7 +2158,10 @@ class Engine:
     def investigation_section(self, st: dict, stage: str) -> str:
         """For the Investigator: the stuck stage and its failed attempts. For the retried
         stage: the verdict and the advice."""
-        inv = (st.get("investigations") or [None])[-1]
+        # A resume supersedes the investigations of the previous spec revision: they judged
+        # a spec that no longer exists (GUL-2645).
+        live = [i for i in st.get("investigations") or [] if not i.get("superseded")]
+        inv = (live or [None])[-1]
         if not inv:
             return ""
         if stage == "investigate":
@@ -2196,13 +2259,146 @@ class Engine:
         issue = unwrap(self.api.post("/companies/%s/issues" % st["companyId"], {
             "title": "[stall] %s %s" % (st["workOrder"], st.get("title", "")[:110]),
             "description": "The factory engine stalled **%s** and the stall ladder is spent.\n\n%s\n\n"
-                           "Decide: fix the spec, file a follow-up, or cancel the order. The work order "
-                           "is `blocked` with an unblock note owned by you." % (st["workOrder"], sentence),
+                           "Decide: fix the spec, file a follow-up, or cancel the order. %s. "
+                           "The work order is `blocked` with an unblock note owned by you."
+                           % (st["workOrder"], sentence, RESUME_HINT),
             "status": "todo", "priority": st.get("priority") or "medium",
             "projectId": st["projectId"], "assigneeAgentId": owner}), "issue")
         wakes = {today: int(wakes.get(today) or 0) + 1}
         write_json_atomic(path, wakes)
         st["wake"] = {"sent": True, "issue": issue.get("identifier") or issue.get("id")}
+
+    # -- resume on a new spec revision (GUL-2645) -------------------------
+    def try_resume(self, st: dict) -> bool:
+        """A stalled order whose spec a person fixed runs again under the same GUL number.
+
+        Same state file, same branch, same `baseSha`: only the frozen spec follows the new
+        revision. Returns True when the order resumed, so `step()` dispatches the new phase.
+        """
+        if st.get("phase") != "stalled":
+            return False
+        rev, problem = self.resume_problem(st)
+        if not rev:
+            return False  # nothing new was accepted: the stall waits, silently
+        if problem:
+            self.refuse_resume(st, rev, problem)
+            return False
+        if not self.apply:
+            self.note("would-resume")
+        self.resume_order(st, rev)
+        return True
+
+    def resume_problem(self, st: dict):
+        """(None, "") when nothing new was accepted, (rev, why) when the revision cannot
+        resume this order, (rev, "") when it can."""
+        wid = st["workOrderId"]
+        doc = unwrap(self.api.document(wid, "spec"), "document")
+        rev = doc.get("latestRevisionId") or doc.get("revisionId")
+        body = doc.get("body")
+        if not rev or rev == st.get("specRevisionId") or not isinstance(body, str):
+            return None, ""
+        cards = spec_gate_cards(self.api.interactions(wid))
+        if not spec_gate_accepted(cards, rev):
+            return None, ""  # no human accept on this revision: silent, as today
+        if [it for it in cards if spec_gate_targets(it, rev) and it.get("resolvedByAgentId")]:
+            return None, ""  # an agent may not gate the spec: a person has to accept it again
+        done = len(st.get("resumes") or [])
+        limit = int(self.cfg.get("maxResumes", 2))
+        if done >= limit:
+            return rev, ("this work order already resumed %d time(s) and maxResumes is %d, so "
+                         "revision %s does not resume it." % (done, limit, rev))
+        if (st.get("pr") or {}).get("number"):
+            return rev, ("the work order has an open PR #%s and a resume would fight it: merge or "
+                         "close the PR first." % (st["pr"] or {}).get("number"))
+        spec, why = resume_spec(body)
+        if why:
+            return rev, "spec revision %s cannot resume it: %s" % (rev, why)
+        if str(spec.get("repo") or "") != st["repo"]:
+            return rev, ("spec revision %s names the repo %s, not %s, and a resume stays on the "
+                         "same repo, branch and base." % (rev, spec.get("repo"), st["repo"]))
+        if str(spec.get("base") or "") != st["base"]:
+            return rev, ("spec revision %s names the base branch %r, not %r, and the branch was "
+                         "cut from %r: the baseline would check the wrong tree."
+                         % (rev, spec.get("base"), st["base"], st["base"]))
+        return rev, ""
+
+    def refuse_resume(self, st: dict, rev: str, why: str) -> None:
+        """One comment per refused revision (tracked next to the state files), so the owner
+        learns why without a nag on every tick."""
+        path = resume_refused_path()
+        seen = read_json(path, {})
+        if not isinstance(seen, dict):
+            seen = {}
+        if seen.get(st["workOrder"]) == rev:
+            return
+        self.would("comment on %s about refused spec revision %s" % (st["workOrder"], rev))
+        self.comment(st["workOrderId"], resume_refusal_text(st, rev, why))
+        seen[st["workOrder"]] = rev
+        write_json_atomic(path, seen)
+
+    def resume_order(self, st: dict, rev: str) -> None:
+        """The resume itself: the same work order, state file and branch, on a new revision."""
+        doc = unwrap(self.api.document(st["workOrderId"], "spec"), "document")
+        body = doc.get("body") or ""
+        old = st.get("specRevisionId") or "unknown"
+        kept = os.path.join(state_dir(), "%s.spec.%s.md" % (st["workOrder"], old))
+        self.would("keep the old spec as %s and resume on spec revision %s"
+                   % (os.path.basename(kept), rev))
+        if not os.path.exists(kept) and os.path.exists(st["specFile"]):
+            with open(st["specFile"], "r", encoding="utf-8") as fh:
+                write_text_atomic(kept, fh.read())
+        write_text_atomic(st["specFile"], body)
+        self.supersede_attempts(st, rev)
+        if os.path.isdir(st.get("worktree") or ""):
+            # A worktree that vanished is re-cut by step_queued; there is nothing to stash.
+            self.set_aside_worktree(st, "before resuming on spec revision %s" % rev)
+        st.setdefault("resumes", []).append({"fromRevision": old, "toRevision": rev, "at": iso()})
+        st["specRevisionId"] = rev
+        st["ladder"] = (st.get("ladder") or 0) + 1
+        st["strongStage"] = None
+        st["baselineRef"] = st.get("baseSha") or ""
+        st["phase"] = "queued"
+        st["stallReason"] = ""
+        st["notice"] = {"status": "todo", "executionPolicy": None,
+                        "comment": resume_text(st, old, rev)}
+        st["noticeSent"] = False
+        self.save(st)
+        self.note("resumed", "queued")
+        self.finish(st)  # the work order goes back to `todo` with the resume comment
+
+    def supersede_attempts(self, st: dict, rev: str) -> None:
+        """The attempts of the previous revision never finished: they are closed as
+        `superseded`, which is not a failure, so they use no attempt of the new one."""
+        for row in st.get("stages") or []:
+            if row.get("result") != "pending":
+                continue
+            self.would("supersede %s" % row.get("identifier"))
+            self.api.patch_issue(row["issueId"], {"assigneeAgentId": None, "status": "cancelled"})
+            self.comment(row["issueId"], supersede_text(row, rev))
+            row.update({"result": "superseded",
+                        "reasons": ["superseded by spec revision " + rev],
+                        "finishedAt": iso()})
+        for inv in st.get("investigations") or []:
+            if inv.get("verdict"):
+                inv["superseded"] = rev  # the ladder it counted is spent on the old revision
+        self.save(st)
+
+    def resume_section(self, st: dict, stage: str) -> str:
+        """The red brief after a resume: the red commit is already on the branch."""
+        if stage != "red" or not st.get("resumes"):
+            return ""
+        last = st["resumes"][-1]
+        lines = ["## Resumed on a new spec revision",
+                 "This work order resumed on spec revision `%s` (it ran `%s` before). The frozen "
+                 "spec now holds the new revision; the old one is kept next to the state file. "
+                 "The stage attempts of the previous revision are `superseded` and their issues "
+                 "are closed; uncommitted leftovers are in a git stash."
+                 % (last.get("toRevision"), last.get("fromRevision"))]
+        if st.get("redSha"):
+            lines.append("The red commit is already on the branch: `%s` (%s). Do not amend it: "
+                         "re-run the red check on it (`bash scripts/check.sh`, or the spec's AC "
+                         "checks) and hand back." % (st["redSha"][:12], st["redSha"]))
+        return "\n".join(lines)
 
     # -- terminal phases ---------------------------------------------------------
     def stall(self, st: dict, sentence: str, wake: bool = True) -> None:
@@ -2219,8 +2415,8 @@ class Engine:
         if wake and not st.get("wake"):
             self.wake_owner(st, sentence)
         st["notice"] = {"status": "blocked", "executionPolicy": None, "comment": sentence,
-                        "unblockDescriptor": {"owner": {"agentId": owner}, "action": (
-                            "Decide the stalled work order %s: %s" % (st["workOrder"], sentence))[:500]}}
+                        "unblockDescriptor": {"owner": {"agentId": owner},
+                                              "action": stall_action(st["workOrder"], sentence)}}
         self.save(st)
         self.note("stalled")
         self.finish(st)
@@ -2413,29 +2609,92 @@ def start_order(cfg: dict, api, issue: dict, dry_run: bool = False, doc=None, ho
 
 
 SPEC_GATE_PREFIX = "spec-gate:"
+# GUL-2613: every status an approved spec may start from, and the only ones pickup() lists.
+# `done` and `cancelled` are finished work — a card still lying around must never reopen
+# them — and everything else, `blocked` included, is an order the owner is waiting on.
+PICKUP_STATUSES = ("backlog", "todo", "in_progress", "in_review", "blocked")
+
+
+def resume_refused_path() -> str:
+    return os.path.join(state_dir(), "resume-refused.json")
+
+
+RESUME_HINT = ("To resume it without re-filing: fix the spec document, accept a new spec revision "
+               "on a `spec-gate` card, then set the work order back to `in_review` — the engine "
+               "resumes the same work order on that revision")
+
+
+def stall_action(work_order: str, sentence: str) -> str:
+    """The stall's unblock note: the way back is the first thing in it, so truncation keeps it."""
+    return one_line("%s (work order %s). Then decide the stall: %s"
+                    % (RESUME_HINT, work_order, sentence), 500)
+
+
+def resume_spec(body: str):
+    """(the spec, "") or ({}, why it fails lint): a resume lints the new revision itself."""
+    value, reasons = factory.extract_json_block(body, "spec")
+    if not reasons:
+        reasons = factory.validate_spec(value, False)
+    if reasons:
+        return {}, "it fails spec lint: %s" % "; ".join(reasons)
+    return value, ""
+
+
+def resume_text(st: dict, old: str, new: str) -> str:
+    return ("The factory engine resumed this work order on spec revision %s (it ran %s). Same "
+            "work order, same state file, same branch %s: the frozen spec now holds the new "
+            "revision and the old one is kept next to the state file. The stage attempts of the "
+            "previous revision are closed as superseded, and uncommitted leftovers are in a git "
+            "stash." % (new, old, st.get("branch") or ""))
+
+
+def supersede_text(row: dict, rev: str) -> str:
+    return one_line(
+        "engine: superseded by spec revision %s — the work order resumed on that revision, so "
+        "this %s attempt is closed without counting as a failure. The new attempts start on the "
+        "same branch." % (rev, row.get("stage") or "stage"), 900)
+
+
+def resume_refusal_text(st: dict, rev: str, why: str) -> str:
+    return one_line(
+        "engine: spec revision %s did not resume work order %s — a resume keeps the same work "
+        "order, branch and base, and that revision cannot: %s If that revision should run, "
+        "re-file the work as a new work order." % (rev, st["workOrder"], why), 1200)
+
+
+def spec_gate_cards(interactions: list) -> list:
+    """The cards that claim to be a spec gate: a `request_confirmation` whose idempotency
+    key starts `spec-gate:`. Any other card — a plan confirmation, a question to the human —
+    is never touched by pickup, whatever its payload says."""
+    return [it for it in (interactions or [])
+            if it.get("kind") == "request_confirmation"
+            and str(it.get("idempotencyKey") or "").startswith(SPEC_GATE_PREFIX)]
+
+
+def spec_gate_targets(it: dict, revision_id: str) -> bool:
+    """True when the card's target is this order's `spec` document at `revision_id`.
+
+    The documented target is `{"type": "issue_document", "key": "spec", "revisionId":
+    <revision>}`. Anything else — no target at all, another document, an issue, an older
+    revision — cannot start the order (GUL-2613)."""
+    target = (it.get("payload") or {}).get("target") or {}
+    return (target.get("type") == "issue_document" and target.get("key") == "spec"
+            and bool(revision_id) and target.get("revisionId") == revision_id)
+
+
+def spec_gate_human_accepted(it: dict) -> bool:
+    """Only a human's accept counts: an agent may never approve the spec it, or another
+    agent, wrote."""
+    result = it.get("result") or {}
+    return (result.get("outcome") == "accepted" and bool(it.get("resolvedByUserId"))
+            and not it.get("resolvedByAgentId"))
 
 
 def spec_gate_accepted(interactions: list, revision_id: str):
-    """The accepted spec-gate card for this exact spec revision, or None.
-
-    Intake (phase 5): the PM writes the `spec` document and opens a `request_confirmation` card
-    bound to its revision, with an idempotency key that starts `spec-gate:`. Only a human's accept
-    counts: an agent may never approve the spec it, or another agent, wrote. A card for an older
-    revision does not count either (Paperclip marks it `stale_target`, but we check too)."""
-    for it in interactions or []:
-        if it.get("kind") != "request_confirmation":
-            continue
-        if not str(it.get("idempotencyKey") or "").startswith(SPEC_GATE_PREFIX):
-            continue
-        result = it.get("result") or {}
-        if result.get("outcome") != "accepted" or not it.get("resolvedByUserId") or it.get("resolvedByAgentId"):
-            continue
-        target = (it.get("payload") or {}).get("target") or {}
-        if target.get("type") != "issue_document" or target.get("key") != "spec":
-            continue
-        if not revision_id or target.get("revisionId") != revision_id:
-            continue
-        return it
+    """The accepted spec-gate card for this exact spec revision, or None."""
+    for it in spec_gate_cards(interactions):
+        if spec_gate_human_accepted(it) and spec_gate_targets(it, revision_id):
+            return it
     return None
 
 
@@ -2494,16 +2753,78 @@ def misplaced_comment(reason: str) -> str:
             "(ENGINE.md, Intake). Nothing was started and no state file was written." % reason)
 
 
+def target_text(it: dict) -> str:
+    """A card's target, short and safe to quote in a comment."""
+    target = (it.get("payload") or {}).get("target")
+    if not target:
+        return "empty"
+    return "`%s`" % one_line(json.dumps(target, ensure_ascii=False, sort_keys=True), 200)
+
+
+def refuse_spec_gate_cards(api, apply: bool, issue: dict, rev: str, cards: list,
+                           noted: dict) -> list:
+    """Withdraw and explain the spec-gate cards the engine cannot use (GUL-2613).
+
+    One comment per card, in the work order's thread: an approval a human gave that the
+    engine silently ignores is the bug this work order fixes. A pending card belongs to the
+    human until it is withdrawn, so it is withdrawn once first; after that it is neither
+    pending nor accepted and the next tick passes it by. An accepted card is inert by
+    nature, so its id is remembered in `<state>/pickup-noted.json` and it is commented once,
+    not once per tick. A card that is not a spec gate, or that a human gave no answer on
+    (rejected, withdrawn, stale), is never touched. Returns the one-line reasons said; the
+    caller writes `noted` back."""
+    said = []
+    for it in cards:
+        card_id = str(it.get("id") or "")
+        if not card_id or card_id in noted:
+            continue
+        pending = it.get("status") == "pending"
+        if not pending and not spec_gate_human_accepted(it):
+            continue
+        if pending:
+            body = ("The factory engine cannot start this work order: its spec-gate card "
+                    "`%s` is still pending, and its target is %s, not the `spec` document "
+                    "at the current revision `%s`. The card has been withdrawn."
+                    % (card_id, target_text(it), rev))
+        else:
+            body = ("The factory engine cannot start this approved spec: the spec-gate "
+                    "card `%s` a human accepted names %s, not the `spec` document at the "
+                    "current revision `%s`." % (card_id, target_text(it), rev))
+        body += (" The engine starts a work order only from an accepted card whose "
+                 "`payload.target` is `{\"type\": \"issue_document\", \"key\": "
+                 "\"spec\", \"revisionId\": \"%s\"}`; open a new one for this "
+                 "revision." % rev)
+        if apply:
+            if pending:
+                try:
+                    api.withdraw_interaction(issue["id"], card_id,
+                                             reason="the card cannot start this work order")
+                except pc.ApiError as exc:
+                    # Someone else withdrew it between our read and our call: the comment
+                    # still explains what happened, and the card is already silent.
+                    if exc.status not in (404, 409):
+                        raise
+            api.comment(issue["id"], body)
+            noted[card_id] = rev
+        said.append("%s card %s (%s)" % ("pending" if pending else "accepted", card_id, rev))
+    return said
+
+
 def pickup(cfg: dict, api, apply: bool) -> list:
     """Queue every work order whose spec a human approved (`autoPickup`). One line per order.
 
-    Candidates are the company's `in_review` issues, not one project's: a work order filed in a
-    project of no repo would otherwise never be seen, and nobody would be told. Only a top-level
-    issue in the Paperclip project of the repo its spec names is started; the three
-    misplacements (a parent, a project of no repo, a spec naming another repo) get one
-    'not picked up' comment per spec revision, remembered in `<state>/pickup-misplaced.json`.
-    A refused spec (lint, wrong repo) is remembered per revision in
-    `<state>/pickup-refused.json`. A new revision with a new accepted card is tried again."""
+    Candidates are the company's live issues — every status in `PICKUP_STATUSES`, not only
+    `in_review` (GUL-2613: an owner leaves an approved work order in `todo`, parks it in
+    `blocked`, or resumes it in `in_progress`, and the engine must start it wherever it sits) —
+    and not one project's: a work order filed in a project of no repo would otherwise never be
+    seen, and nobody would be told (GUL-2615). Only a top-level issue in the Paperclip project of
+    the repo its spec names is started; the three misplacements (a parent, a project of no repo,
+    a spec naming another repo) get one 'not picked up' comment per spec revision, remembered in
+    `<state>/pickup-misplaced.json`. A refused spec (lint, wrong repo) gets one comment per spec
+    revision, remembered in `<state>/pickup-refused.json`; a new revision with a new accepted
+    card is tried again. On a well-placed order, a spec-gate card that does not name the current
+    revision is withdrawn while pending and commented once either way
+    (`<state>/pickup-noted.json`), so an unusable approval never disappears in silence."""
     if not cfg.get("autoPickup"):
         return []
     company = cfg.get("companyId")
@@ -2514,69 +2835,96 @@ def pickup(cfg: dict, api, apply: bool) -> list:
     if not company or not project_repos:
         warn("autoPickup: no companyId or repo projectId in engine.json, nothing picked up")
         return []
-    refused_path = os.path.join(state_dir(), "pickup-refused.json")
+    folder = state_dir()
+    refused_path = os.path.join(folder, "pickup-refused.json")
+    noted_path = os.path.join(folder, "pickup-noted.json")
+    misplaced_path = os.path.join(folder, MISPLACED_FILE)
     refused = _state_json("pickup-refused.json")
-    misplaced_path = os.path.join(state_dir(), MISPLACED_FILE)
+    noted = _state_json("pickup-noted.json")
     misplaced = _state_json(MISPLACED_FILE)
     lines = []
-    payload = api.get("/companies/%s/issues?status=in_review&limit=200" % company)
-    if isinstance(payload, dict):
-        payload = payload.get("issues") or payload.get("items") or []
-    for issue in payload if isinstance(payload, list) else []:
-        wo = str(issue.get("identifier") or "").upper()
-        if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") != "in_review"
-                or os.path.exists(state_path(wo))):
-            continue
-        line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake", "stage": "intake", "round": 0}
-        try:
-            doc = api.document(issue["id"], "spec")
-            rev = (doc or {}).get("latestRevisionId")
-            if not rev or refused.get(wo) == rev or misplaced.get(wo) == rev:
+    seen = set()
+    for status in PICKUP_STATUSES:
+        payload = api.get("/companies/%s/issues?status=%s&limit=200" % (company, status))
+        if isinstance(payload, dict):
+            payload = payload.get("issues") or payload.get("items") or []
+        for issue in payload if isinstance(payload, list) else []:
+            wo = str(issue.get("identifier") or "").upper()
+            if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") not in PICKUP_STATUSES
+                    or wo in seen or os.path.exists(state_path(wo))):
                 continue
-            card = spec_gate_accepted(api.interactions(issue["id"]), rev)
-            if not card:
-                continue
-            if not apply:
-                line.update(outcome="would-start", would="start %s (spec %s approved)" % (wo, rev))
-                lines.append(line)
-                continue
-            body = doc.get("body") if isinstance(doc, dict) else ""
-            spec, lint_reasons = _lint_spec_body(body if isinstance(body, str) else "")
-            if spec is None:
-                refused[wo] = rev
-                write_json_atomic(refused_path, refused)
-                api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
-                            + "\n".join("- " + r for r in lint_reasons)
-                            + "\n\nFix the `spec` document and open a new spec-gate card.")
-                line.update(outcome="refused", flags=["pickup", "refused"],
-                            error="; ".join(lint_reasons))
-                lines.append(line)
-                continue
-            why = misplaced_reason(api, issue, spec, project_repos)
-            if why:
-                api.comment(issue["id"], misplaced_comment(why))
-                misplaced[wo] = rev
-                write_json_atomic(misplaced_path, misplaced)
-                line.update(outcome="misplaced", flags=["pickup", "misplaced"], reason=why)
-                lines.append(line)
-                continue
-            full = api.by_identifier(None, wo) or issue
-            ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
-                                                how=" after the owner approved the spec")
-            if ok:
-                line.update(outcome="started", phase="queued", stage="queued")
-            else:
-                refused[wo] = rev
-                write_json_atomic(refused_path, refused)
-                api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
-                            + "\n".join("- " + r for r in reasons)
-                            + "\n\nFix the `spec` document and open a new spec-gate card.")
-                line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
-        except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
-            line.update(outcome="error", flags=["pickup", "error"],
-                        error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
-            warn("%s: pickup: %s" % (wo, line["error"]))
-        lines.append(line)
+            seen.add(wo)
+            line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake",
+                    "stage": "intake", "round": 0}
+            try:
+                doc = api.document(issue["id"], "spec")
+                rev = (doc or {}).get("latestRevisionId")
+                if not rev or refused.get(wo) == rev or misplaced.get(wo) == rev:
+                    continue
+                cards = spec_gate_cards(api.interactions(issue["id"]))
+                card = spec_gate_accepted(cards, rev)
+                if not card:
+                    # Unusable cards are explained only on a well-placed order: elsewhere the
+                    # engine has no business withdrawing anyone's card.
+                    placed = (not issue.get("parentId")
+                              and issue.get("projectId") in project_repos)
+                    unusable = [it for it in cards if not spec_gate_targets(it, rev)] \
+                        if placed else []
+                    said = refuse_spec_gate_cards(api, apply, issue, rev, unusable, noted) \
+                        if unusable else []
+                    if not said:
+                        continue
+                    if apply:
+                        write_json_atomic(noted_path, noted)
+                        line.update(outcome="flagged", flags=["pickup", "spec-gate"],
+                                    reason="cannot start: " + "; ".join(said))
+                    else:
+                        line.update(outcome="would-flag", flags=["pickup", "spec-gate"],
+                                    would="cannot start: " + "; ".join(said))
+                    lines.append(line)
+                    continue
+                if not apply:
+                    line.update(outcome="would-start",
+                                would="start %s (spec %s approved)" % (wo, rev))
+                    lines.append(line)
+                    continue
+                body = doc.get("body") if isinstance(doc, dict) else ""
+                spec, lint_reasons = _lint_spec_body(body if isinstance(body, str) else "")
+                if spec is None:
+                    refused[wo] = rev
+                    write_json_atomic(refused_path, refused)
+                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                                + "\n".join("- " + r for r in lint_reasons)
+                                + "\n\nFix the `spec` document and open a new spec-gate card.")
+                    line.update(outcome="refused", flags=["pickup", "refused"],
+                                error="; ".join(lint_reasons))
+                    lines.append(line)
+                    continue
+                why = misplaced_reason(api, issue, spec, project_repos)
+                if why:
+                    api.comment(issue["id"], misplaced_comment(why))
+                    misplaced[wo] = rev
+                    write_json_atomic(misplaced_path, misplaced)
+                    line.update(outcome="misplaced", flags=["pickup", "misplaced"], reason=why)
+                    lines.append(line)
+                    continue
+                full = api.by_identifier(None, wo) or issue
+                ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
+                                                    how=" after the owner approved the spec")
+                if ok:
+                    line.update(outcome="started", phase="queued", stage="queued")
+                else:
+                    refused[wo] = rev
+                    write_json_atomic(refused_path, refused)
+                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                                + "\n".join("- " + r for r in reasons)
+                                + "\n\nFix the `spec` document and open a new spec-gate card.")
+                    line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
+            except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
+                line.update(outcome="error", flags=["pickup", "error"],
+                            error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
+                warn("%s: pickup: %s" % (wo, line["error"]))
+            lines.append(line)
     return lines
 
 

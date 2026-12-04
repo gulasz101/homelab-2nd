@@ -4,7 +4,8 @@
 Silent when healthy (empty stdout = no delivery). Speaks on change:
   - imports a fresh Firefox cookie (validated BEFORE the old one is dropped)
   - reports a failed re-import
-  - reports a paid-tier downgrade (the silent 4 Argon -> 3.5 Flash-Lite trap)
+  - files a paid-tier downgrade to the board (the silent 4 Argon -> 3.5 Flash-Lite trap), which
+    re-nags daily and clears itself when the paid tier answers again
   - reports a WEDGED DOCKER ENGINE ("cannot ask" is a fault, not "nothing to do")
   - reports gemini-web2api not answering GET / (container may be up, proxy hung)
   - re-speaks an unresolved fault every REMIND_AFTER seconds, so a long outage cannot
@@ -314,25 +315,41 @@ def note_import(st, cookie_hash, now):
 
 
 def degraded_escalation(msgs, st):
-    """Speak once when cumulative degraded time passes DEGRADED_ALERT_S. Called on every run (not
-    only on canary runs) so crossing the bar is reported within one cadence, not within an hour."""
+    """A degraded paid tier is a BOARD fault, not a chat line (GUL-2604).
+
+    Called on every run (not only on canary runs) so crossing DEGRADED_ALERT_S is reported within
+    one cadence. GUL-2577 replaced the old per-tick Mattermost repeat with raise_fault() for every
+    class that can stay broken for days, but this one was left on speak(): the account quietly
+    serves 3.5 Flash-Lite to every client, costs the same money, and nobody owns closing it. So it
+    is filed once (one `ESCALATE paid-tier` marker for the wrapper), re-nagged daily with its age,
+    and put back on the board after a week — and clear_fault() ends it the moment the tier answers
+    paid again, so a later degradation speaks and escalates as new.
+
+    This runs on the degraded back-off path on purpose: the escalation must not cost an extra
+    premium request against an account that is already rate-limited.
+    """
     if st.get("entitlement") != "degraded":
         return
     accum = int(st.get("degraded_accum_s") or 0)
     if accum < DEGRADED_ALERT_S:
         return
-    speak(msgs, st, "degraded_long", "long",
-          "🛑 gemini-web2api: the paid tier has been degraded for %dh in total today, in short "
-          "windows rather than one clean outage. This is capacity, not a broken plan — the account "
-          "still renders in windows, so do not start at the billing page. Measured causes, in "
-          "order: (1) the proxy refuses anything past 2 in-flight requests per IP "
-          "(per_ip_concurrent=2) while one image render holds a slot for 20-43 s, and that is the "
-          "largest single failure class; (2) when Google rate-limits the direct IP this proxy "
-          "benches it for 120 min (proxy_cooldown_min), which is the '~2 h refill' everyone "
-          "quotes — it is a bench, not a bucket; (3) long gemini-4-argon runs spend the same "
-          "allowance as image jobs. The decision is Wojtek's: raise the concurrency limit, or give "
-          "image work its own account." % (accum // 3600),
-          remind_after=24 * 3600)
+    action = ("on m1max: pace the heavy paid-model users (per_ip_concurrent=2), or give image work "
+              "its own account")
+    first = ("🛑 gemini-web2api: the paid tier has been degraded for %dh in total today, in short "
+             "windows rather than one clean outage. This is capacity, not a broken plan — the "
+             "account still renders in windows, so do not start at the billing page. Measured "
+             "causes, in order: (1) the proxy refuses anything past 2 in-flight requests per IP "
+             "(per_ip_concurrent=2) while one image render holds a slot for 20-43 s, and that is "
+             "the largest single failure class; (2) when Google rate-limits the direct IP this "
+             "proxy benches it for 120 min (proxy_cooldown_min), which is the '~2 h refill' "
+             "everyone quotes — it is a bench, not a bucket; (3) long gemini-4-argon runs spend "
+             "the same allowance as image jobs. Every client on this proxy is silently on 3.5 "
+             "Flash-Lite until it comes back. The decision is Wojtek's. Owner action: %s."
+             % (accum // 3600, action))
+    repeat = ("🛑 gemini-web2api: the paid tier has been degraded for %(age)s in total. Every "
+              "client on this proxy is silently on 3.5 Flash-Lite, so this is still not closed; "
+              "it is capacity, not billing. Owner action: " + action + ".")
+    raise_fault(msgs, st, "paid-tier", first, repeat, action)
 
 
 ARTIFACT_ROWS = None    # test hook: feed rows instead of reading the live request log
@@ -1310,6 +1327,10 @@ def main():
         msgs.append("✅ gemini-web2api: paid tier confirmed — %s served as '%s'." % (CANARY_MODEL, up))
     st["entitlement"] = "ok" if paid_now else "degraded"
     note_entitlement(st, paid_now, now, was_degraded)
+    if paid_now:
+        # GUL-2604: the paid tier answered again, so the board fault it raised is resolved. The
+        # next degradation is a NEW fault and has to speak and escalate again on its own.
+        clear_fault(st, "paid-tier")
     degraded_escalation(msgs, st)
     st["last_upstream"] = up
     st["checked_at"] = int(time.time())

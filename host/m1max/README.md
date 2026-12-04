@@ -7,7 +7,7 @@ side. Server alias `m1max` (`ssh m1max`). It runs as the owner's account
 - the Hermes gateway (`ai.hermes.gateway`)
 - Syncthing, the vault sync peer
 - the Gemini proxy (`127.0.0.1:8083`, inside OrbStack)
-- LM Studio (Saluki 27B only, see "GPU slot" below), llama-embed, whisper, Kokoro, camofox, Star Office UI, ideogram4 worker
+- llama-chat (`llama-server` on :1234, the local qwen, see "GPU slot" below; LM Studio until GUL-2643), llama-embed, whisper, Kokoro, camofox, Star Office UI, ideogram4 worker
 
 That list is the reason the M1 Max must survive two things a laptop normally does not.
 
@@ -85,54 +85,70 @@ it while expecting the host to recover unattended: the two are mutually exclusiv
 Only because clamshell mode used to require a display. Once `disablesleep=1` is set, the plug is
 convenience, not a dependency — and it is worth pulling out once to prove it.
 
-## GPU slot: one model at a time (GUL-1431)
+## GPU slot: one model at a time (GUL-1431, llama.cpp since GUL-2643)
 
-LM Studio serves one model, by default `qwen3.6-35b-a3b` (GGUF UD-IQ4_XS, 131k context, 2
-slots, about 22-23 GB at 128k). A local image job (ideogram4, flux2-klein) needs about 17 GB, so
-both at once do not fit. The image worker calls `~/.local/bin/gpu-slot.sh begin <engine>` before
-a local job (the model unloads) and `end` after it (it loads again). LiteLLM sends LLM calls to
-the cloud in between. Record: `docs/adr/pending/saluki-local-lane-and-gpu-slot.md`.
+Homebrew `llama-server` serves one model on `:1234`, by default `qwen3.6-35b-a3b` (GGUF
+UD-IQ4_XS + its `mmproj` vision projector, 131k unified KV, 3 slots, about 19.4 GB). It runs
+under launchd as `com.gulasz101.llama-chat` (`host/m1max/bin/llama-chat.sh`). Until
+2026-12-03 this was LM Studio, which ran the same llama.cpp engine underneath (GUL-2643,
+tracking note `2026-12-03-hindsight-local-llamacpp-qwen`). It carries Hindsight consolidation
+(`hindsight-consolidation-local`) and chat; Karakeep's tagging (`-nothink`) is temporarily on
+Go models (GUL-1864) and returns here when the Flint experiment ends.
+
+A local image job (ideogram4, flux2-klein) needs about 17 GB, so both at once do not fit. The
+image worker calls `~/.local/bin/gpu-slot.sh begin <engine>` before a local job (llama-server is
+stopped with `launchctl bootout`) and `end` after it (`launchctl bootstrap` starts it again).
+LiteLLM sends LLM calls to the cloud in between: a stopped server refuses the connection at
+once. Record: `docs/adr/pending/saluki-local-lane-and-gpu-slot.md`.
 
 ```bash
 ~/.local/bin/gpu-slot.sh status                 # model=idle resident=<model> marker=none is normal
-tail ~/Library/Logs/homelab/gpu-slot.log
+curl -s localhost:1234/slots | jq '.[].is_processing'
+tail ~/Library/Logs/homelab/gpu-slot.log ~/Library/Logs/homelab/llama-chat.log
 ```
+
+Models live in `~/models` as `<key>.gguf` (plus `<key>.mmproj.gguf` for vision). The GGUFs are
+hard links to the files LM Studio downloaded, so deleting LM Studio's copies frees no space
+until both names are gone.
+
+### Thinking on and off
+
+llama-server **ignores `reasoning_effort`** (measured with build 9580: `"none"` still thought
+for 109 tokens; LM Studio honoured it). To switch thinking off, send
+`chat_template_kwargs: {"enable_thinking": false}`. The LiteLLM `-nothink` and
+`hindsight-consolidation-local` routes set it on the route.
 
 ### Switching the resident model (`use` / `release`)
 
 The slot does not care *which* model it holds, so a different one can take it for a session.
-`use` unloads what is loaded, records the new model in
-`~/Library/Application Support/gpu-slot/resident` (the keeper reads it, so it survives a reboot)
-and loads it; `release` drops the switch and loads the default back. Both refuse while an image
-job holds the slot (exit 75).
+`use` stops the server, records the new model in
+`~/Library/Application Support/gpu-slot/resident` (llama-chat.sh and the keeper read it, so it
+survives a reboot) and starts it again; `release` drops the switch and starts the default. Both
+refuse while an image job holds the slot (exit 75). The key is the file stem in `~/models`.
 
 ```bash
-~/.local/bin/gpu-slot.sh use unsloth/flint-GGUF 65536 1 flint   # key, context, parallel, identifier
-~/.local/bin/gpu-slot.sh status                                 # model=idle resident=unsloth/flint-GGUF
-~/.local/bin/gpu-slot.sh release                                # back to the default
+~/.local/bin/gpu-slot.sh use flint 65536 1        # key, context, parallel, [alias]
+~/.local/bin/gpu-slot.sh status                   # model=idle resident=flint
+~/.local/bin/gpu-slot.sh release                  # back to the default
 ```
 
-Flint is Recursive's 39.8B MoE (2.5B active) at `unsloth/flint-GGUF`, `flint-UD-Q3_K_XL.gguf`,
-18.5 GB; it runs on the selected llama.cpp runtime (2.71.0 already knows the `flint` arch, no
-new backend). It is **text only**, so while it is resident the `qwen3.6-35b-a3b-local-nothink`
-route that Karakeep uses for image tagging gets a model with no vision — swap back with
-`release` when the session ends. 65536 context is the honest size here: 18.5 GB of weights plus
-KV on a 32 GB box leaves no room for 131k. Sampling: temperature 1.0, top-p 0.95, top-k 20.
+Flint is Recursive's 39.8B MoE (2.5B active), `flint-UD-Q3_K_XL.gguf`, 18.5 GB, linked as
+`~/models/flint.gguf`. LM Studio's runtime 2.71.0 knew the `flint` arch; that the Homebrew
+build does too is **not yet verified**. It is **text only**, so while it is resident the
+`qwen3.6-35b-a3b-local-nothink` route that Karakeep uses for image tagging gets a model with no
+vision, and Hindsight consolidation gets flint: swap back with `release` when the session ends.
+65536 context is the honest size here. Sampling: temperature 1.0, top-p 0.95, top-k 20.
 
 Install or update (from the Air):
 
 ```bash
-scp host/m1max/bin/gpu-slot.sh m1max:.local/bin/gpu-slot.sh
-scp host/m1max/launchd/agents/com.gulasz101.gpu-slot-keeper.plist m1max:Library/LaunchAgents/
-ssh m1max 'launchctl bootout gui/$(id -u)/com.gulasz101.gpu-slot-keeper 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.gpu-slot-keeper.plist'
+scp host/m1max/bin/gpu-slot.sh host/m1max/bin/llama-chat.sh m1max:.local/bin/
+scp host/m1max/launchd/agents/com.gulasz101.gpu-slot-keeper.plist \
+    host/m1max/launchd/agents/com.gulasz101.llama-chat.plist m1max:Library/LaunchAgents/
+ssh m1max 'for l in llama-chat gpu-slot-keeper; do launchctl bootout gui/$(id -u)/com.gulasz101.$l 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.$l.plist; done'
 ```
 
-Two LM Studio settings this depends on:
-
-- **JIT auto-load off** (`~/.lmstudio/.internal/http-server-config.json`,
-  `"justInTimeModelLoading": false`). With it on, the first LLM call during an image job loads
-  the model straight back and the two fight for RAM.
-- With JIT off, LM Studio answers a request for **any** model name with the model that is loaded,
-  and with HTTP 400 "No models loaded" when none is. The fallback in LiteLLM relies on that 400.
+LM Studio is decommissioned, not deleted: its server autostart is off and the app is closed. It
+must stay off, because on `:1234` it and llama-server cannot both listen.
 
 
