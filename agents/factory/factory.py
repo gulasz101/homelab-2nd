@@ -748,7 +748,7 @@ def parse_pr_ref(ref: str):
 # merged-PR helpers (GUL-1801): used by the engine's awaiting_merge step
 # --------------------------------------------------------------------------
 
-def merge_contains(repo: str, head, merge):
+def merge_contains(repo: str, head, merge, live=None):
     """Is `head` in `merge`'s history? True / False / None when it cannot be settled.
 
     GUL-1801: the merge commit is the proof that the round landed, and a merged PR
@@ -756,21 +756,32 @@ def merge_contains(repo: str, head, merge):
     say so instead of "already settled" (GUL-1598 lost its whole round-2 diff to
     that sentence). `None` means the objects are neither in the checkout nor
     fetchable, so the caller keeps the answer it already had instead of guessing.
+
+    GUL-2700: `live` is the PR's head at merge time (gh `headRefOid`), optional so
+    every three-argument caller keeps working. A PR that took `main` in after the
+    gate has a later head that descends from the gated head; GitHub's squash then
+    commits that later head's tree on main, so neither ancestry nor an equal tree
+    against the gated `head` can see it. When the live head descends from `head`
+    and the merge carries exactly the live head's tree, the round landed.
     """
     if not (repo and head and merge):
         return None
+    live = live or ""
+    wanted = [head, merge]
+    if live and live != head:
+        wanted.append(live)
 
     def present(sha: str) -> bool:
         return subprocess.run(["git", "-C", repo, "cat-file", "-e", sha + "^{commit}"],
                               stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL).returncode == 0
 
-    if not (present(head) and present(merge)):
+    if not all(present(sha) for sha in wanted):
         git(repo, "fetch", "--quiet", "origin", allow_fail=True)
-        for sha in (head, merge):
+        for sha in wanted:
             if not present(sha):
                 git(repo, "fetch", "--quiet", "origin", sha, allow_fail=True)
-    if not (present(head) and present(merge)):
+    if not all(present(sha) for sha in wanted):
         return None
     rc = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", head, merge],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
@@ -778,6 +789,27 @@ def merge_contains(repo: str, head, merge):
         return True
     if rc != 1:
         return None
+    # GUL-2700: the branch took `main` in after the gate, so the squash on main has
+    # the later head's tree, not the gated head's. Accept it only when the live head
+    # really descends from the gated head (never a rebuild of the same tree) and the
+    # merge carries that live head's tree exactly (a squash that dropped part of the
+    # round carries a different one). Equal to the gated head is no evidence at all.
+    if live and live != head:
+        live_rc = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor",
+                                  head, live],
+                                 stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode
+        if live_rc not in (0, 1):
+            return None
+        if live_rc == 0:
+            same_live_tree = subprocess.run(["git", "-C", repo, "diff", "--quiet",
+                                             live, merge],
+                                            stdout=subprocess.DEVNULL,
+                                            stderr=subprocess.DEVNULL).returncode
+            if same_live_tree == 0:
+                return True
+            if same_live_tree != 1:
+                return None
     # A squash or rebase merge leaves the branch head out of main's history even
     # though the content landed. Equal trees are the honest test for that; a
     # different tree means this head's work is still not on main.

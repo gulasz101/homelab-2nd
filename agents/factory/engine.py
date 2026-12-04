@@ -1895,13 +1895,24 @@ class Engine:
             return
         merge_sha = ((view.get("mergeCommit") or {}).get("oid") or "")
         head = pr.get("head") or view.get("headRefOid") or ""
+        # GUL-2700: the PR's head at merge time. When the branch took `main` in after
+        # the gate, this is a later head than `pr.head` and the squash carries its tree.
+        live = str(view.get("headRefOid") or "")
         self.would("settle merged PR #%s" % number)
-        landed = factory.merge_contains(self.repo_cfg(st)["clone"], head, merge_sha)
+        landed = factory.merge_contains(self.repo_cfg(st)["clone"], head, merge_sha, live)
         if landed is None:
             self.flag("merge-unknown")
             return
-        st["merge"] = {"state": "MERGED" if landed else "unlanded", "sha": merge_sha,
-                       "head": head, "at": view.get("mergedAt")}
+        record = {"state": "MERGED" if landed else "unlanded", "sha": merge_sha,
+                  "head": head, "at": view.get("mergedAt")}
+        note = ""
+        if landed and live and live != head:
+            record["mergedHead"] = live
+            note = ("the PR's head at merge was %s, a descendant of the gated head %s that "
+                    "took `main` in after the gate: the squash carries that later head's tree"
+                    % (live[:12], head[:12] if head else "?"))
+            record["note"] = note
+        st["merge"] = record
         if not landed:
             self.stall(st, factory.unlanded_reason(number, head, merge_sha))
             return
@@ -1912,7 +1923,9 @@ class Engine:
             self.note("deploy-check", "merge")
             return
         st["phase"] = "done"
-        st["notice"] = {"status": "done", "comment": "PR #%s is merged in %s" % (number, merge_sha)}
+        st["notice"] = {"status": "done",
+                        "comment": "PR #%s is merged in %s%s" % (
+                            number, merge_sha, ". " + note[0].upper() + note[1:] if note else "")}
         self.save(st)
         self.note("done", "merge")
         self.finish(st)
