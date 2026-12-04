@@ -413,6 +413,23 @@ class ResumeMidFlight(ResumeCase):
             self.assertEqual(rc, 0, (out, self.last_err))
         return self.load("GUL-%d" % number)
 
+    def new_stage_issue(self, wid, stage, before):
+        """The board issue created for a `[<stage>]` POST since the ids in `before`.
+
+        `stage_posts()` returns the POST *request* bodies, and the fake board assigns
+        `id` only on creation (test_engine.py, the POST handler), so the id a state
+        row records has to be read back from FAKE.issues, never from the body
+        (GUL-2691: comparing a row's issueId with a request body matched nothing).
+        """
+        found = [i for i in FAKE.issues.values()
+                 if i["id"] not in before and i.get("parentId") == wid
+                 and str(i.get("title") or "").startswith("[%s" % stage)]
+        self.assertEqual(len(found), 1,
+                         "want one new [%s] issue for %s, got %r"
+                         % (stage, wid, [(i.get("identifier"), i.get("title"))
+                                         for i in found]))
+        return found[0]
+
     def test_01_resume_supersedes_stashes_and_starts_red_with_the_brief(self):
         FAKE.docs = DOCS
         # The acceptance check PASSes on the red-commit tree and is absent at baseSha: an
@@ -422,6 +439,7 @@ class ResumeMidFlight(ResumeCase):
             611, {"package.json": '{"dependencies": {"react": "^18.0.0"}}\n'},
             {"tests/ac.sh": '#!/usr/bin/env bash\necho "AC-1: PASS"\nexit 0\n'},
             ac(1, "bash tests/ac.sh"), ac(1, "bash tests/ac.sh"))
+        before = set(FAKE.issues)
         rc, out = self.tick()
         self.assertEqual(rc, 0, (out, self.last_err))
         st = self.finish_tick(611, fx["wid"])
@@ -457,13 +475,16 @@ class ResumeMidFlight(ResumeCase):
                          % ([p["title"] for p in self.stage_posts(fx["wid"])],))
         red = self.stage_posts(fx["wid"])[0]
         self.assertTrue(red["title"].startswith("[red"), red["title"])
+        red_issue = self.new_stage_issue(fx["wid"], "red", before)
         desc = red["description"]
         self.assertIn("## Resumed on a new spec revision", desc,
                       "the red brief says the order resumed")
         self.assertIn(fx["red_sha"][:12], desc,
                       "the red brief names the red commit already on the branch")
-        row = [r for r in st["stages"] if r.get("issueId") == red.get("id")]
-        self.assertEqual(len(row), 1, "the new red row is recorded")
+        row = [r for r in st["stages"] if r.get("issueId") == red_issue["id"]]
+        self.assertEqual(len(row), 1,
+                         "the new red row records the created issue %r: %r"
+                         % (red_issue["identifier"], st["stages"]))
         self.assertEqual(row[0]["attempt"], 1,
                          "fresh attempts after the resume: %r" % (row[0],))
         self.assertEqual(self.doc_writes("docs-ready"), [],
