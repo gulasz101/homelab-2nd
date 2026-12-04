@@ -2698,6 +2698,61 @@ def spec_gate_accepted(interactions: list, revision_id: str):
     return None
 
 
+MISPLACED_FILE = "pickup-misplaced.json"
+
+
+def _state_json(name: str) -> dict:
+    """A state-dir JSON map, or {} when it is missing or not a JSON object."""
+    try:
+        with open(os.path.join(state_dir(), name), "r", encoding="utf-8") as fh:
+            value = json.load(fh)
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _lint_spec_body(body: str):
+    """Lint a spec body exactly as `start_order` does. Returns (spec or None, reasons)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "spec.md")
+        write_text_atomic(path, body)
+        lint = run_factory(["lint-spec", "--spec", path])
+        if not lint.ok:
+            return None, lint.reasons
+        return factory.load_spec(path), []
+
+
+def misplaced_reason(api, issue: dict, spec: dict, project_repos: dict):
+    """Why this approved work order is in the wrong place to be picked up, or None.
+
+    Only a top-level issue in the Paperclip project of the repo its spec names is started."""
+    parent = issue.get("parentId")
+    if parent:
+        parent_issue = {}
+        try:
+            parent_issue = api.issue(parent) or {}
+        except Exception:  # noqa: BLE001 - the id alone still names the parent
+            parent_issue = {}
+        name = parent_issue.get("identifier") or parent
+        return ("it is filed with parent %s (%s), and the engine only picks up a top-level "
+                "work order" % (name, parent))
+    project = issue.get("projectId")
+    if project not in project_repos:
+        return ("it sits in project %s, which is not the Paperclip project of any repo in "
+                "engine.json, and the engine reads only those projects" % (project or "(none)",))
+    if project_repos[project] != spec.get("repo"):
+        return ("its spec names repo %s but it sits in the Paperclip project of repo %s, and "
+                "the engine starts a work order only in its own repo's project"
+                % (spec.get("repo"), project_repos[project]))
+    return None
+
+
+def misplaced_comment(reason: str) -> str:
+    return ("The factory engine did not pick up this work order: %s.\n\n"
+            "File it as a top-level issue in the Paperclip project of the repo its spec names "
+            "(ENGINE.md, Intake). Nothing was started and no state file was written." % reason)
+
+
 def target_text(it: dict) -> str:
     """A card's target, short and safe to quote in a comment."""
     target = (it.get("payload") or {}).get("target")
@@ -2758,87 +2813,118 @@ def refuse_spec_gate_cards(api, apply: bool, issue: dict, rev: str, cards: list,
 def pickup(cfg: dict, api, apply: bool) -> list:
     """Queue every work order whose spec a human approved (`autoPickup`). One line per order.
 
-    Candidates are the live issues of each repo's `projectId` — every status in
-    `PICKUP_STATUSES`, not only `in_review` (GUL-2613: an owner leaves an approved work order
-    in `todo`, parks it in `blocked`, or resumes it in `in_progress`, and the engine must
-    start it wherever it sits). A refused spec (lint, wrong repo) gets one comment per spec
-    revision, remembered in `<state>/pickup-refused.json`, so a tick never repeats it; a new
-    revision with a new accepted card is tried again. A spec-gate card that does not name the
-    current revision is withdrawn while pending and commented once either way
+    Candidates are the company's live issues — every status in `PICKUP_STATUSES`, not only
+    `in_review` (GUL-2613: an owner leaves an approved work order in `todo`, parks it in
+    `blocked`, or resumes it in `in_progress`, and the engine must start it wherever it sits) —
+    and not one project's: a work order filed in a project of no repo would otherwise never be
+    seen, and nobody would be told (GUL-2615). Only a top-level issue in the Paperclip project of
+    the repo its spec names is started; the three misplacements (a parent, a project of no repo,
+    a spec naming another repo) get one 'not picked up' comment per spec revision, remembered in
+    `<state>/pickup-misplaced.json`. A refused spec (lint, wrong repo) gets one comment per spec
+    revision, remembered in `<state>/pickup-refused.json`; a new revision with a new accepted
+    card is tried again. On a well-placed order, a spec-gate card that does not name the current
+    revision is withdrawn while pending and commented once either way
     (`<state>/pickup-noted.json`), so an unusable approval never disappears in silence."""
     if not cfg.get("autoPickup"):
         return []
     company = cfg.get("companyId")
-    projects = [rc.get("projectId") for rc in (cfg.get("repos") or {}).values() if rc.get("projectId")]
-    if not company or not projects:
+    project_repos = {}
+    for repo, rc in (cfg.get("repos") or {}).items():
+        if rc.get("projectId"):
+            project_repos[rc["projectId"]] = repo
+    if not company or not project_repos:
         warn("autoPickup: no companyId or repo projectId in engine.json, nothing picked up")
         return []
     folder = state_dir()
     refused_path = os.path.join(folder, "pickup-refused.json")
     noted_path = os.path.join(folder, "pickup-noted.json")
-    refused = read_json(refused_path, {})
-    noted = read_json(noted_path, {})
+    misplaced_path = os.path.join(folder, MISPLACED_FILE)
+    refused = _state_json("pickup-refused.json")
+    noted = _state_json("pickup-noted.json")
+    misplaced = _state_json(MISPLACED_FILE)
     lines = []
     seen = set()
-    for project in projects:
-        for status in PICKUP_STATUSES:
-            payload = api.get("/companies/%s/issues?projectId=%s&status=%s&limit=200"
-                              % (company, project, status))
-            if isinstance(payload, dict):
-                payload = payload.get("issues") or payload.get("items") or []
-            for issue in payload if isinstance(payload, list) else []:
-                wo = str(issue.get("identifier") or "").upper()
-                if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") not in PICKUP_STATUSES
-                        or issue.get("projectId") != project or issue.get("parentId")
-                        or wo in seen or os.path.exists(state_path(wo))):
+    for status in PICKUP_STATUSES:
+        payload = api.get("/companies/%s/issues?status=%s&limit=200" % (company, status))
+        if isinstance(payload, dict):
+            payload = payload.get("issues") or payload.get("items") or []
+        for issue in payload if isinstance(payload, list) else []:
+            wo = str(issue.get("identifier") or "").upper()
+            if (not re.match(r"^GUL-[0-9]+$", wo) or issue.get("status") not in PICKUP_STATUSES
+                    or wo in seen or os.path.exists(state_path(wo))):
+                continue
+            seen.add(wo)
+            line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake",
+                    "stage": "intake", "round": 0}
+            try:
+                doc = api.document(issue["id"], "spec")
+                rev = (doc or {}).get("latestRevisionId")
+                if not rev or refused.get(wo) == rev or misplaced.get(wo) == rev:
                     continue
-                seen.add(wo)
-                line = {"workOrder": wo, "flags": ["pickup"], "phase": "intake",
-                        "stage": "intake", "round": 0}
-                try:
-                    doc = api.document(issue["id"], "spec")
-                    rev = (doc or {}).get("latestRevisionId")
-                    if not rev or refused.get(wo) == rev:
+                cards = spec_gate_cards(api.interactions(issue["id"]))
+                card = spec_gate_accepted(cards, rev)
+                if not card:
+                    # Unusable cards are explained only on a well-placed order: elsewhere the
+                    # engine has no business withdrawing anyone's card.
+                    placed = (not issue.get("parentId")
+                              and issue.get("projectId") in project_repos)
+                    unusable = [it for it in cards if not spec_gate_targets(it, rev)] \
+                        if placed else []
+                    said = refuse_spec_gate_cards(api, apply, issue, rev, unusable, noted) \
+                        if unusable else []
+                    if not said:
                         continue
-                    cards = spec_gate_cards(api.interactions(issue["id"]))
-                    card = spec_gate_accepted(cards, rev)
-                    if not card:
-                        unusable = [it for it in cards if not spec_gate_targets(it, rev)]
-                        said = refuse_spec_gate_cards(api, apply, issue, rev, unusable, noted) \
-                            if unusable else []
-                        if not said:
-                            continue
-                        if apply:
-                            write_json_atomic(noted_path, noted)
-                            line.update(outcome="flagged", flags=["pickup", "spec-gate"],
-                                        reason="cannot start: " + "; ".join(said))
-                        else:
-                            line.update(outcome="would-flag", flags=["pickup", "spec-gate"],
-                                        would="cannot start: " + "; ".join(said))
-                        lines.append(line)
-                        continue
-                    if not apply:
-                        line.update(outcome="would-start",
-                                    would="start %s (spec %s approved)" % (wo, rev))
-                        lines.append(line)
-                        continue
-                    full = api.by_identifier(None, wo) or issue
-                    ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
-                                                        how=" after the owner approved the spec")
-                    if ok:
-                        line.update(outcome="started", phase="queued", stage="queued")
+                    if apply:
+                        write_json_atomic(noted_path, noted)
+                        line.update(outcome="flagged", flags=["pickup", "spec-gate"],
+                                    reason="cannot start: " + "; ".join(said))
                     else:
-                        refused[wo] = rev
-                        write_json_atomic(refused_path, refused)
-                        api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
-                                    + "\n".join("- " + r for r in reasons)
-                                    + "\n\nFix the `spec` document and open a new spec-gate card.")
-                        line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
-                except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
-                    line.update(outcome="error", flags=["pickup", "error"],
-                                error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
-                    warn("%s: pickup: %s" % (wo, line["error"]))
-                lines.append(line)
+                        line.update(outcome="would-flag", flags=["pickup", "spec-gate"],
+                                    would="cannot start: " + "; ".join(said))
+                    lines.append(line)
+                    continue
+                if not apply:
+                    line.update(outcome="would-start",
+                                would="start %s (spec %s approved)" % (wo, rev))
+                    lines.append(line)
+                    continue
+                body = doc.get("body") if isinstance(doc, dict) else ""
+                spec, lint_reasons = _lint_spec_body(body if isinstance(body, str) else "")
+                if spec is None:
+                    refused[wo] = rev
+                    write_json_atomic(refused_path, refused)
+                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                                + "\n".join("- " + r for r in lint_reasons)
+                                + "\n\nFix the `spec` document and open a new spec-gate card.")
+                    line.update(outcome="refused", flags=["pickup", "refused"],
+                                error="; ".join(lint_reasons))
+                    lines.append(line)
+                    continue
+                why = misplaced_reason(api, issue, spec, project_repos)
+                if why:
+                    api.comment(issue["id"], misplaced_comment(why))
+                    misplaced[wo] = rev
+                    write_json_atomic(misplaced_path, misplaced)
+                    line.update(outcome="misplaced", flags=["pickup", "misplaced"], reason=why)
+                    lines.append(line)
+                    continue
+                full = api.by_identifier(None, wo) or issue
+                ok, reasons, extra, _ = start_order(cfg, api, full, doc=doc,
+                                                    how=" after the owner approved the spec")
+                if ok:
+                    line.update(outcome="started", phase="queued", stage="queued")
+                else:
+                    refused[wo] = rev
+                    write_json_atomic(refused_path, refused)
+                    api.comment(issue["id"], "The factory engine cannot start this approved spec:\n\n"
+                                + "\n".join("- " + r for r in reasons)
+                                + "\n\nFix the `spec` document and open a new spec-gate card.")
+                    line.update(outcome="refused", flags=["pickup", "refused"], error="; ".join(reasons))
+            except Exception as exc:  # noqa: BLE001 - one bad issue never stops the tick
+                line.update(outcome="error", flags=["pickup", "error"],
+                            error=one_line("%s: %s" % (type(exc).__name__, exc), 400))
+                warn("%s: pickup: %s" % (wo, line["error"]))
+            lines.append(line)
     return lines
 
 
