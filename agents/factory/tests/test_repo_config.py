@@ -399,7 +399,7 @@ def merge_case(module, repo_cfg, global_cfg=None):
         "state": "MERGED", "mergedAt": "2026-11-25T00:00:00Z",
         "mergeCommit": {"oid": "m" * 40}, "headRefOid": "h" * 40,
         "mergeStateStatus": "CLEAN"}
-    module.factory.merge_contains = lambda clone, head, merge: True
+    module.factory.merge_contains = lambda clone, head, merge, live=None: True
     try:
         eng = engine_for(module, repo_cfg, global_cfg)
         st = work_order_state(phase="awaiting_merge")

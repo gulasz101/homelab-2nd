@@ -369,13 +369,23 @@ checked or nothing. The ruleset on `main` stays the second line: the App is not 
 
 **awaiting_merge** — each tick `gh pr view <n> --repo <repo> --json state,mergedAt,mergeCommit,headRefOid`:
 - `OPEN` → nothing.
-- `MERGED` and `factory.merge_contains(<clone>, <head>, <merge sha>)` → `merge` record. With
+- `MERGED` and `factory.merge_contains(<clone>, <head>, <merge sha>, <headRefOid>)` → `merge`
+  record (see the merged-head rule below). With
   `postMergeCheck` true for this repo (per-repo key over global, GUL-2238): phase `deploy_check`
   (below). Without it: phase `done`,
   retain, clean up, work order `done` with comment `PR #N is merged in <sha>`.
 - `MERGED` but not landed → stalled with the CONTRACT.md "unlanded" sentence.
 - `CLOSED` → phase `closed`, retain, clean up, work order `cancelled`: `PR #N was closed without a
   merge, so nothing shipped.`
+
+**The merged-head rule (GUL-2700).** A PR can take `main` in after the gate: the branch then holds a
+merge commit, and the PR's live head (`headRefOid`) is a later head that descends from the gated head
+`pr.head`. GitHub's squash on `main` commits that later head's tree, not the gated head's, so an equal
+tree against `pr.head` alone calls a landed round unlanded. `merge_contains` therefore also accepts a
+merge whose tree equals the live head's tree when the live head descends from the gated head. A live
+head that does not descend from it, a live head equal to the gated head, and a squash that dropped
+part of the round (a different tree) all stay unlanded and stall the order. The `merge` record then
+carries `mergedHead` (the live head) and a note naming it.
 
 **deploy_check** (phase 4, decision 8). Once: `kubectl annotate gitrepository/<fluxSource>
 reconcile.fluxcd.io/requestedAt=<now>` so Flux fetches at once. Each tick:
