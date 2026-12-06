@@ -42,10 +42,15 @@ two subscriptions is the kind of waste this lab exists to avoid.
   native `gemini/` prefix. What was probed is what the proxy forwards, and streaming
   plus tool calls were verified on that surface before the routes were written.
 - **Chat routes only, name = upstream id** (no `-gemini` suffix; the id already names
-  the vendor). 17 routes: `gemini-3-flash-preview`, `gemini-3.1-flash-lite[-preview]`,
-  `gemini-3.1-pro-preview`, `gemini-3.5-flash[-lite]`, `gemini-3.6/3.7/3.8-flash`,
-  `gemini-4-carbon/hydrogen/neon`, the three `*-latest` moving aliases and
-  `gemma-4-26b-a4b-it` / `gemma-4-31b-it`.
+  the vendor). 5 routes, the owner's narrowed scope: `gemini-4-carbon`,
+  `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-flash-latest`, `gemini-flash-lite-latest`.
+  Twelve other chat routes probed clean the same day (Gemini 3 flash/pro family,
+  `gemini-pro-latest`, `gemma-4-26b/31b-it`) and were cut from the PR at his request -
+  he wants Gemini 4 and the flash aliases, not a catalogue. They are one block each to
+  add back.
+- **Vendor is not a reason to exclude, his scope is.** There is no routing objection to
+  the cut models; the narrow list is a consumer preference, and the ADR says so plainly
+  so a future reader does not think the probes failed.
 - **Excluded on purpose**, each with a live probe behind it: Interactions-API-only
   models (`antigravity-*`, `deep-research-*`, `gemini-omni-*`), image models
   (`gemini-*-image`, `nano-banana-*`), TTS and Lyria, protocol-locked models
@@ -53,9 +58,10 @@ two subscriptions is the kind of waste this lab exists to avoid.
   `gemini-2.5-pro/-flash/-flash-lite` plus `gemini-4-argon`, which answer 404 "no
   longer available to new users" on this key. A chat route that cannot return chat
   text is a trap in Open WebUI's picker (GUL-2009).
-- **Grants and pins land with the routes.** The 17 ids go into the key-provisioner
+- **Grants and pins land with the routes.** The 5 ids go into the key-provisioner
   `DESIRED_MODELS` (so every service key may call them, via the init-container
-  grant reconciler described in `docs/llm-hub-key-grants.md`), and four of them are pinned in Open WebUI's picker. The
+  grant reconciler described in `docs/llm-hub-key-grants.md`), and all five are pinned
+  in Open WebUI's picker. The
   default model does not move: that is the owner's choice.
 - **No fallback chain points at a Gemini route.** A Google quota or billing failure
   must not silently re-route another provider's traffic, and vice versa.
@@ -73,7 +79,7 @@ two subscriptions is the kind of waste this lab exists to avoid.
   nano-banana family stay where they are, called directly by the art script, because
   they answer a chat/completions call with no text and Open WebUI would show a blank
   message.
-- The weekly sync now probes these 17 routes like any other. A permanent refusal
+- The weekly sync now probes these 5 routes like any other. A permanent refusal
   (400/403/404/410) archives them in the same commit; a 429 or a 5xx never removes
   anything. When Google retires a preview id, the next Sunday run records it in
   `retired-models.yaml` instead of leaving a 404 in the picker.

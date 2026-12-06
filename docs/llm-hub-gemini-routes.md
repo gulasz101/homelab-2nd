@@ -29,43 +29,34 @@ Not the native `gemini/` prefix. What the probes below exercised is exactly what
 proxy forwards, including streaming (`stream: true` -> SSE chunks + `[DONE]`) and tool
 calls (`finish_reason: tool_calls`), both verified before the routes were written.
 
-## Routed (17)
+## Routed (5)
 
 Route name = upstream id. All answered one real `POST /chat/completions` with
 `Reply with exactly: ROUTE-OK` on 2026-12-06:
 
 | route | latency |
 |---|---|
-| `gemini-3-flash-preview` | 1.15 s |
-| `gemini-3.1-flash-lite` | 0.73 s |
-| `gemini-3.1-flash-lite-preview` | 0.71 s |
-| `gemini-3.1-pro-preview` | 6.59 s |
-| `gemini-3.5-flash` | 1.58 s |
-| `gemini-3.5-flash-lite` | 0.51 s |
-| `gemini-3.6-flash` | 1.42 s |
-| `gemini-3.7-flash` | 2.15 s |
-| `gemini-3.8-flash` | 1.94 s |
 | `gemini-4-carbon` | 3.58 s |
 | `gemini-4-hydrogen` | 1.28 s |
 | `gemini-4-neon` | 3.04 s |
 | `gemini-flash-latest` | 1.77 s |
 | `gemini-flash-lite-latest` | 0.55 s |
-| `gemini-pro-latest` | 3.31 s |
-| `gemma-4-26b-a4b-it` | 2.37 s |
-| `gemma-4-31b-it` | 2.16 s |
 
-`*-latest` are moving aliases (current flash / flash-lite / pro). Pin them if you want a
-name that survives a model upgrade; pin the dated ids if you want a model that never
-changes under you.
+Scope is the owner's: Gemini 4 plus the flash and flash-lite moving aliases. Twelve other
+chat models probed clean the same day - the whole Gemini 3 flash/pro family,
+`gemini-pro-latest`, and `gemma-4-26b/31b-it` - and were cut from the PR on his word
+because he does not want them on the hub. Re-probe and re-add on request; nothing about
+them is broken.
 
-The `gemma-4-*-it` routes are the same weights as the `-ollama` twins, served by Google
-rather than Ollama Cloud. Both emit an inline `<thought>` block; that is upstream
-behaviour, not a hub fault.
+`*-latest` are moving aliases (currently flash / flash-lite). Pin them if you want a name
+that survives a model upgrade; pin the dated ids if you want a model that never changes
+under you.
 
 ## Not routed, and why
 
-The key advertises 49 models with `generateContent`. The other 32 are out:
+The key advertises 49 models with `generateContent`. The other 44 are out:
 
+- **Owner's call, not a fault** - the 12 Gemini 3 / gemma chat routes above.
 - **Interactions-API only** - `antigravity-preview-{05-2026,09-2026,latest}`,
   `deep-research-{max-,}preview-04-2026`, `gemini-omni-{flash-preview,1.1-flash,1.2-flash}`:
   `400 This model only supports Interactions API.`
@@ -98,7 +89,7 @@ The key advertises 49 models with `generateContent`. The other 32 are out:
 
 ## Using it
 
-Open WebUI (`https://ai-chat.voitech.dev`) lists every hub route; four Gemini models are
+Open WebUI (`https://ai-chat.voitech.dev`) lists every hub route; all five Gemini models are
 pinned in the picker. For anything that speaks OpenAI:
 
 ```bash

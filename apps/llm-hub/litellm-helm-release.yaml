@@ -754,6 +754,11 @@ spec:
       #
       # Every entry below answered one real chat/completions call on
       # 2026-12-06 (content `ROUTE-OK`, finish_reason `stop`, 0.5-6.6 s).
+      # Scope narrowed by the owner the same day: Gemini 4, gemini-flash-latest,
+      # gemini-flash-lite-latest. The other twelve probed chat routes (Gemini 3
+      # family, gemini-pro-latest, gemma-4-*) were removed from this PR on his
+      # word - they probe fine, he simply does not want them on the hub. Adding
+      # one back is a one-block change; re-probe it before you do.
       # Deliberately NOT routed, all for the same reason - a chat route that
       # cannot return chat text is a trap in the picker (GUL-2009):
       #   * Interactions-API-only models: antigravity-preview-*, deep-research-*,
@@ -766,51 +771,6 @@ spec:
       #   * gemini-2.5-computer-use, gemini-robotics-er-2, gemini-3.5-transcribe:
       #     tool/protocol-locked, not chat
       # ---------------------------------------------------------------------
-      - model_name: gemini-3-flash-preview
-        litellm_params:
-          model: openai/gemini-3-flash-preview
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.1-flash-lite
-        litellm_params:
-          model: openai/gemini-3.1-flash-lite
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.1-flash-lite-preview
-        litellm_params:
-          model: openai/gemini-3.1-flash-lite-preview
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.1-pro-preview
-        litellm_params:
-          model: openai/gemini-3.1-pro-preview
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.5-flash
-        litellm_params:
-          model: openai/gemini-3.5-flash
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.5-flash-lite
-        litellm_params:
-          model: openai/gemini-3.5-flash-lite
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.6-flash
-        litellm_params:
-          model: openai/gemini-3.6-flash
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.7-flash
-        litellm_params:
-          model: openai/gemini-3.7-flash
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-3.8-flash
-        litellm_params:
-          model: openai/gemini-3.8-flash
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
       - model_name: gemini-4-carbon
         litellm_params:
           model: openai/gemini-4-carbon
@@ -836,24 +796,6 @@ spec:
       - model_name: gemini-flash-lite-latest
         litellm_params:
           model: openai/gemini-flash-lite-latest
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemini-pro-latest
-        litellm_params:
-          model: openai/gemini-pro-latest
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      # Gemma on Google's own infrastructure (the -ollama twins ride Ollama
-      # Cloud). Both emit an inline `<thought>` block; that is upstream
-      # behaviour, not a hub fault.
-      - model_name: gemma-4-26b-a4b-it
-        litellm_params:
-          model: openai/gemma-4-26b-a4b-it
-          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
-          api_key: "os.environ/GEMINI_API_KEY"
-      - model_name: gemma-4-31b-it
-        litellm_params:
-          model: openai/gemma-4-31b-it
           api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
           api_key: "os.environ/GEMINI_API_KEY"
 
