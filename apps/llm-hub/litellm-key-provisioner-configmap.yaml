@@ -88,6 +88,18 @@ data:
         "hy4-ollama",
         "inkling-2-small-ollama",
         "kimi-k3.1-pro-ollama",
+        # Google Gemini on the AI Studio key (GUL-2858 follow-up, 2026-12-06).
+        # Route-backed only: every id here has a model_name in
+        # litellm-helm-release.yaml. The key moved out of the unused
+        # infrastructure/ai/gemini-api-key.sops.yaml into
+        # apps/llm-hub/litellm-provider-keys.sops.yaml, so the hub has one copy.
+        # Scope narrowed by the owner the same day to Gemini 4 + the flash and
+        # flash-lite moving aliases; grant only what is routed.
+        "gemini-4-carbon",
+        "gemini-4-hydrogen",
+        "gemini-4-neon",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest",
         # OpenCode Go subscription models (2026-10-02: 29 verified live
         # + deepseek-v4.1-flash OpenChamber native route; 7 endpoint ids
         # excluded - chat-completions 400s, see litellm-helm-release.yaml)
