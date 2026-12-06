@@ -127,7 +127,7 @@ Measured 2026-12-06, first start with live Hindsight traffic on it (2 slots, 64k
 | | Qwen3.6 (before) | Qwen4 (after) |
 |---|---|---|
 | `llama-server` RSS | 14.3 GiB | **23.1 GiB** (weights + MTP + mmproj + KV; the 11.5 GB engram is *not* in it) |
-| swap in use | 3.9-4.8 GB of 5.1 GB | 1.7 GB right after start, **4.2 GB of 5.1 GB** once a Hindsight backlog loads both slots |
+| swap in use | 3.9-4.8 GB of 5.1 GB | 1.7 GB right after start, **5.9 GB of 7.2 GB** after an hour of real traffic |
 | wired down | 22.4 GiB | 25.3 GiB |
 | prefill | ~410-500 tok/s | **420-560 tok/s** (9k-token prompt); ~31 tok/s when queueing behind a busy slot |
 | decode | ~53 tok/s solo | **24 tok/s** while a second slot was generating (not measured solo) |
