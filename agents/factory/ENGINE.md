@@ -37,6 +37,7 @@ Rules:
   "maxActiveOrders": 2,
   "maxAttempts": 3,
   "maxFixRounds": 2,
+  "maxConflictRounds": 1,
   "stageTimeoutMinutes": {"librarian": 20, "red": 90, "green": 90, "review": 60, "verify": 60, "investigate": 45},
   "idleMinutes": 15,
   "gateCiWaitMinutes": 60,
@@ -279,14 +280,55 @@ no comment, no notes. `autoPickup: false` reads no issue list at all.
 | green | `factory.py check-green --repo <wt> --red <redSha> --spec <specFile>` | `commit --stage green`; round 1: `open-pr --repo <wt> --issue GUL-N --title "factory(GUL-N): <title>"` (draft), record `pr`; later rounds: `push`, record `pr.head`; go to review |
 | review | the issue's `findings` document → temp file → `check-findings --repo <wt> --base <baseSha> --findings <file>` | store `findings`. Empty list → gate. Else → verify |
 | verify | the issue's `verdicts` document → `check-verdicts --findings <f> --verdicts <v>` | `blockingConfirmed` empty → gate. Else: round + 1 (≤ `maxFixRounds` + 1) and go to green with the findings block; over the limit → stalled |
-| gate | `gh pr checks <n> --repo <repo> --json name,state`: the `check` run still pending → wait (no attempt spent) until `gateCiWaitMinutes`; then `factory.py check-gate --pr <repo>#<n> --spec <specFile>` | `check-gate` runs with `--split-safety`: a never path is reported under `safety`, not as a failure. Then **auto-merge** (below). Either way `awaiting_merge`: work order `in_review`, one comment with the PR link and either "the factory merged it" or "merge it on GitHub" plus the reason |
+| gate | `gh pr checks <n> --repo <repo> --json name,state`: the `check` run still pending → wait (no attempt spent) until `gateCiWaitMinutes`; then `factory.py check-gate --pr <repo>#<n> --spec <specFile>` | `check-gate` runs with `--split-safety`: a never path is reported under `safety`, not as a failure. Then **auto-merge** (below). Either way `awaiting_merge`: work order `in_review`, one comment with the PR link and either "the factory merged it" or "merge it on GitHub" plus the reason. A gate that failed only because the PR is CONFLICTING opens one conflict round instead (below) |
+| conflict | the Builder resolved the engine's merge: no leftover markers, no edited frozen test, exactly one merge commit of the checked head and the base | push that commit, `pr.head` moves to it, the review stage starts again from attempt 1 in the same round |
 
 The librarian **never** stops an order: an invalid or missing `docs-ready` document, a timeout or a
 failed attempt each pass with rows `{"indexed": false, "note": "no docs: <reason>"}`. It gets one
 attempt.
 
 The gate has no agent. A failed gate is a stall at once (re-running the same check on the same head
-gives the same answer).
+gives the same answer) — except the one failure the engine can spend work on: a PR GitHub marks
+**CONFLICTING** gets one conflict round (below).
+
+### The conflict round (GUL-2864)
+
+GitHub never builds a merge ref for a PR it marks `CONFLICTING`, so the `check` workflow never
+starts and `check-gate` fails with "no check run named 'check'" plus "PR is CONFLICTING with its
+base". A person used to merge the base by hand. The engine now spends **one conflict round**:
+
+1. **Only that reason.** `gate_conflict_only` accepts no other third reason: a PR with no run at
+   all (still clean), a `check` run that is not `SUCCESS`, a safety hit or a size hard stop each
+   stall exactly as before, with the gate's own reason.
+2. **Limit.** `maxConflictRounds` (per repo, else global, **1** by default). `0` never opens a
+   round. A round already spent (`st["conflict"]["count"]` ≥ the limit) is a stall, with a plain
+   reason naming the spent round and `maxConflictRounds`.
+3. **The order's own base, merged locally.** `git fetch origin <base>` in the work order's own
+   worktree, then `git merge --no-ff --no-commit origin/<base>`: the merge is left in progress and
+   the conflicted files keep git's conflict markers for the Builder. Nothing is pushed and no
+   commit is made by the engine.
+4. **Frozen tests are never resolved by a round.** A conflicted path that is a test path (and not
+   in the spec's `builderTestPaths`) aborts the merge and stalls, naming the path: the files that
+   prove the fix stay frozen after red.
+5. **A `[conflict]` Builder issue.** The round is a stage: phase `conflict` (an active phase), a row
+   in `stages`, title `[conflict] GUL-N <title>`, assigned the **green** stage's agent (Builder),
+   description from `templates/engine/conflict.md` naming the conflicted paths and the base.
+   `st["conflict"] = {"count": n, "rounds": [{"base", "baseName", "at", "head", "paths", "issue"}]}`.
+6. **The judge (Builder done / in review).** Refused — stall, nothing pushed, worktree back on the
+   checked head via `git merge --abort` + `git reset --hard`:
+   - a changed file that still carries a whole set of conflict markers (`<<<<<<<`, `=======`,
+     `>>>>>>>`) — the reason names the **marker** paths;
+   - a **frozen** test whose resolution is neither the checked head's version nor the base's (the
+     base moving a test is fine, the Builder rewriting one is not) — the reason names the path;
+   - a resolution that is not exactly one merge commit of the checked head and the base (a fixup
+     commit on top, a rebase, a rewritten head).
+   Accepted: the resolution is pushed to the order's own branch as that one merge commit
+   (`pr.head` moves to it), the round's review is superseded (it judged a tree the merge replaced)
+   and the order goes back to **review** from attempt 1 in the same round.
+
+Every refused or impossible round **stalls** the order with that plain reason and leaves nothing
+half-merged: no push, no `MERGE_HEAD`, no markers, the worktree on the checked head. A second
+conflict on a later gate is a stall too, because the limit is already spent.
 
 **On a failed attempt** (red, green, review, verify): record `result`, `reasons`, and the
 fingerprint = sha1 of the sorted, whitespace-normalised `reasons` of the check JSON. Comment on the
