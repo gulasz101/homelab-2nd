@@ -139,7 +139,7 @@ spec:
       # `environmentSecrets: [litellm-provider-keys]` below injects every key
       # in that Secret under its own name, so a new key needs no extraEnvVars
       # entry - only this bump, or the running pod keeps the old env.
-      litellm.provider-keys-revision: "3"
+      litellm.provider-keys-revision: "4"
 
     # Pre-call hook that normalizes the OpenCode Go session header (ADR-029).
     # LiteLLM loads a callback named in litellm_settings.callbacks by file path
@@ -188,49 +188,49 @@ spec:
       - /scripts/provision.py
       env:
         # Same env as the CronJob, or the init container would grant fewer keys.
-        - name: LITELLM_URL
-          value: "http://litellm:4000"
-        - name: PROVISION_MODE
-          value: "init"
+      - name: LITELLM_URL
+        value: "http://litellm:4000"
+      - name: PROVISION_MODE
+        value: "init"
         # Keep the rollout quick: an unreachable proxy must not hold the release
         # for long. 120s is longer than a proxy restart, short enough to notice.
-        - name: PROVISION_WAIT_SECONDS
-          value: "120"
-        - name: LITELLM_MASTER_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-master-key
-              key: master-key
-        - name: WOJTEK_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: wojtek-key
-        - name: WIFE_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: wife-key
-        - name: HERMES_ANDRZEJ_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: hermes-andrzej-key
-        - name: HERMES_BILL_CIPHER_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: hermes-bill-cipher-key
-        - name: PAPERCLIP_CODERS_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: paperclip-coders-key
-        - name: HINDSIGHT_REFLECT_KEY
-          valueFrom:
-            secretKeyRef:
-              name: litellm-user-keys
-              key: hindsight-reflect-key
+      - name: PROVISION_WAIT_SECONDS
+        value: "120"
+      - name: LITELLM_MASTER_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-master-key
+            key: master-key
+      - name: WOJTEK_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: wojtek-key
+      - name: WIFE_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: wife-key
+      - name: HERMES_ANDRZEJ_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: hermes-andrzej-key
+      - name: HERMES_BILL_CIPHER_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: hermes-bill-cipher-key
+      - name: PAPERCLIP_CODERS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: paperclip-coders-key
+      - name: HINDSIGHT_REFLECT_KEY
+        valueFrom:
+          secretKeyRef:
+            name: litellm-user-keys
+            key: hindsight-reflect-key
       volumeMounts:
       - name: litellm-key-provisioner-scripts
         mountPath: /scripts
@@ -332,16 +332,6 @@ spec:
           # eat the whole budget and the chain below would never fire.
           num_retries: 0
           timeout: 60
-      - model_name: hy4-flash-free-go
-        litellm_params:
-          model: openai/hy4-flash-free
-          api_base: https://opencode.ai/zen/go/v1
-          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
-      - model_name: hy4-go
-        litellm_params:
-          model: openai/hy4
-          api_base: https://opencode.ai/zen/go/v1
-          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
       - model_name: qwen4-max-go
         litellm_params:
           model: openai/qwen4-max
@@ -352,14 +342,29 @@ spec:
           model: openai/muse-spark-1.3-contributor
           api_base: https://opencode.ai/zen/go/v1
           api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
-      - model_name: hungerg-free-go
-        litellm_params:
-          model: openai/hungerg-free
-          api_base: https://opencode.ai/zen/go/v1
-          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
       - model_name: longcat-2.5-go
         litellm_params:
           model: openai/longcat-2.5
+          api_base: https://opencode.ai/zen/go/v1
+          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+      - model_name: beam-contributor-go
+        litellm_params:
+          model: openai/beam-contributor
+          api_base: https://opencode.ai/zen/go/v1
+          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+      - model_name: hy4-flash-go
+        litellm_params:
+          model: openai/hy4-flash
+          api_base: https://opencode.ai/zen/go/v1
+          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+      - model_name: minimax-m4-go
+        litellm_params:
+          model: openai/minimax-m4
+          api_base: https://opencode.ai/zen/go/v1
+          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+      - model_name: step-5-go
+        litellm_params:
+          model: openai/step-5
           api_base: https://opencode.ai/zen/go/v1
           api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
       - model_name: deepseek-v4.1-flash-1017-ds
@@ -384,20 +389,6 @@ spec:
           model: openai/muse-spark-open
           api_base: https://ollama.com/v1
           api_key: os.environ/OLLAMA_API_KEY
-      - model_name: beam-free-go
-        litellm_params:
-          model: openai/beam-free
-          api_base: https://opencode.ai/zen/go/v1
-          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
-          # GUL-122: Pi (thinking: max) sends reasoning_effort, which LiteLLM
-          # rejects for openai/beam-free with 400 UnsupportedParamsError before
-          # the call goes upstream. beam reasons by default; drop the param.
-          drop_params: true
-      - model_name: step-5-preview-go
-        litellm_params:
-          model: openai/step-5-preview
-          api_base: https://opencode.ai/zen/go/v1
-          api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
       - model_name: minimax-m3.1-flash-go
         litellm_params:
           model: openai/minimax-m3.1-flash
@@ -657,11 +648,6 @@ spec:
           model: openai/hy4-preview
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
-      - model_name: kimi-k2.7-code-go
-        litellm_params:
-          model: openai/kimi-k2.7-code
-          api_base: "https://opencode.ai/zen/go/v1"
-          api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
       - model_name: hindsight-consolidation-go
         litellm_params:
           # Hindsight consolidation route (H2-306, 2026-10-19). Purpose name with
@@ -749,6 +735,69 @@ spec:
           model: openai/deepseek-v4.1-flash
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
+
+      # ---------------------------------------------------------------------
+      # Google Gemini on the AI Studio key (GUL-2858 follow-up, 2026-12-06).
+      #
+      # Key: GEMINI_API_KEY in the litellm-provider-keys Secret - the same key
+      # Wojtek's own image pipeline (SR star office UI art, scripts/art in
+      # star-office-ui-fork) signs with. One key, one place, one consumer file.
+      #
+      # Surface: the OpenAI-compatible endpoint of the Gemini API, the same
+      # `openai/<id>` + api_base pattern Ollama Cloud uses, so the payload that
+      # was probed is the payload the hub forwards. Native `gemini/` was not
+      # used on purpose: it hides which upstream surface a route rides, and
+      # Open WebUI's streaming and tool calls were verified against this one.
+      #
+      # Route name = upstream id, no suffix: the id already names the vendor,
+      # and a `-gemini` suffix would read as a second provider.
+      #
+      # Every entry below answered one real chat/completions call on
+      # 2026-12-06 (content `ROUTE-OK`, finish_reason `stop`, 0.5-6.6 s).
+      # Scope narrowed by the owner the same day: Gemini 4, gemini-flash-latest,
+      # gemini-flash-lite-latest. The other twelve probed chat routes (Gemini 3
+      # family, gemini-pro-latest, gemma-4-*) were removed from this PR on his
+      # word - they probe fine, he simply does not want them on the hub. Adding
+      # one back is a one-block change; re-probe it before you do.
+      # Deliberately NOT routed, all for the same reason - a chat route that
+      # cannot return chat text is a trap in the picker (GUL-2009):
+      #   * Interactions-API-only models: antigravity-preview-*, deep-research-*,
+      #     gemini-omni-* -> "This model only supports Interactions API" (400)
+      #   * image models (gemini-*-image, nano-banana-*, gemini-nano-banana-2.1):
+      #     answer 200 with an image and no text
+      #   * TTS and Lyria (audio): 400 "response modalities / unhandled audio/wav"
+      #   * gemini-2.5-pro / -flash / -flash-lite / gemini-4-argon: 404 "no longer
+      #     available to new users" on this key - they answer for nobody here
+      #   * gemini-2.5-computer-use, gemini-robotics-er-2, gemini-3.5-transcribe:
+      #     tool/protocol-locked, not chat
+      # ---------------------------------------------------------------------
+      - model_name: gemini-4-carbon
+        litellm_params:
+          model: openai/gemini-4-carbon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-hydrogen
+        litellm_params:
+          model: openai/gemini-4-hydrogen
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-neon
+        litellm_params:
+          model: openai/gemini-4-neon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      # Moving aliases: they always resolve to the current flash / flash-lite /
+      # pro. Kept as routes so a pin can follow an upgrade without a rename.
+      - model_name: gemini-flash-latest
+        litellm_params:
+          model: openai/gemini-flash-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-flash-lite-latest
+        litellm_params:
+          model: openai/gemini-flash-lite-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
 
       router_settings:
         # Fallback chain for the OpenChamber runner lanes (SOU-104 fix, 2026-10-15).
@@ -891,24 +940,24 @@ spec:
         # ollama.com's weekly wall killed both lanes. The chain keeps the free
         # family first, then returns home so the lane comes back to the
         # subscription when the week resets:
-        #   1. hungerg-free-go - the other healthy free Go route, measured for
-        #      GUL-2357 on 2026-11-29 at refresh size: 5/5 x 200, schema-valid
-        #      JSON, 0.76-1.5 s, `billing_source: go` (the Go allowance, nothing
-        #      metered). Faster than iceman on this payload, so second.
+        #   1. hungerg-free-go - GONE (GUL-2858, 2026-12-06): upstream now answers
+        #      410 "deprecated", so the weekly sync archived the route and this
+        #      hop came out of the chain. The mental-model refresh pin in
+        #      apps/hindsight still names it and has to be repointed before the
+        #      PR merges: a fallback may only name a group that is in
+        #      `model_list`, which is exactly what the router validates.
         #   2. gpt-oss-120b-ollama - back onto the subscription allowance once
         #      the weekly window clears. Its own hop to the pool still fires
         #      from there, so the ladder ends in the free pool as before.
         # Every side of every hop carries num_retries 0: one walled call is one
         # hop, never a ladder (GUL-1045).
-        - {"iceman-contributor-free-go": ["hungerg-free-go", "gpt-oss-120b-ollama"]}
-        # GUL-2358 (2026-11-29): `hungerg-free-go` is now the PRIMARY for the
-        # mental-model refresh lane (stated in apps/hindsight), because iceman
-        # refuses the `json_schema` structured output that refresh asks for. A
-        # primary with no chain is a wall with no hop, so it gets one - straight
-        # home to ollama, deliberately NOT through iceman: iceman has already
-        # been measured to 400 on exactly this call shape (2026-11-15), so
-        # hopping there would only spend the failure twice.
-        - {"hungerg-free-go": ["gpt-oss-120b-ollama"]}
+        - {"iceman-contributor-free-go": ["gpt-oss-120b-ollama"]}
+        # GUL-2858 (2026-12-06): `hungerg-free-go` used to sit here as the
+        # mental-model refresh primary with a hop home to ollama (GUL-2358). The
+        # route is archived - upstream answered 410 "deprecated" on the weekly
+        # audit - so the entry is gone rather than left pointing at a group the
+        # router no longer has. Refresh rides `iceman-contributor-free-go` ->
+        # gpt-oss until the hindsight pin is repointed.
         - {"gpt-oss-120b-ollama": ["gpt-oss-120b-freellmapi"]}
         # GUL-1431 (2026-11-12, owner ruling): local first, then the Ollama
         # subscription, then the paid DeepSeek API as the last resort. The

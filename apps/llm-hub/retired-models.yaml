@@ -562,8 +562,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: clef-27b-ollama
   state: rejected
   provider: ollama
@@ -571,11 +571,11 @@ retired:
   reason_class: http_400
   status: 400
   reason: "HTTP 400: {\"error\":{\"message\":\"clef:27b is a decision model and only
-    supports /v1/systemone (ref: bc0a1818-147f-4fdd-b0cb-34612a7a66d7)\",\"type\"\
+    supports /v1/systemone (ref: 8fef863c-9b39-4675-af60-9f14c3a11981)\",\"type\"\
     :\"invalid_request_error\",\"param\":null,\"code\":null}}\n"
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: gemini-4-argon-go
   state: rejected
   provider: go
@@ -585,8 +585,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: gpt-5.6-luna-go
   state: rejected
   provider: go
@@ -596,8 +596,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: gpt-6-luna-go
   state: rejected
   provider: go
@@ -607,8 +607,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: grok-4.7-go
   state: rejected
   provider: go
@@ -618,8 +618,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: kimi-k3.1-pro-go
   state: rejected
   provider: go
@@ -629,8 +629,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: muse-spark-1.2-contributor-go
   state: rejected
   provider: go
@@ -640,8 +640,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-22'
-  last_seen: '2026-11-29'
-  count: 2
+  last_seen: '2026-12-06'
+  count: 3
 - model_name: longcat-2.5-free-go
   state: retired
   provider: go
@@ -670,8 +670,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: gemini-decision-1-go
   state: rejected
   provider: go
@@ -681,8 +681,8 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: gemini-embedding-2-go
   state: rejected
   provider: go
@@ -692,8 +692,8 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: glm-5.3-go
   state: rejected
   provider: go
@@ -703,8 +703,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: gpt-6-luna-decision-go
   state: rejected
   provider: go
@@ -714,8 +714,8 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: hy3-go
   state: rejected
   provider: go
@@ -725,8 +725,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: jev-1.14-go
   state: rejected
   provider: go
@@ -736,8 +736,8 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: kimi-k3-go
   state: rejected
   provider: go
@@ -747,8 +747,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: mimo-v2.6-flash-go
   state: rejected
   provider: go
@@ -758,8 +758,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: mimo-v2.6-pro-go
   state: rejected
   provider: go
@@ -769,8 +769,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: minimax-m3-go
   state: rejected
   provider: go
@@ -780,8 +780,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: qwen3-embedding-8b-go
   state: rejected
   provider: go
@@ -791,8 +791,8 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: qwen3.7-plus-go
   state: rejected
   provider: go
@@ -802,8 +802,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: qwen3.8-max-go
   state: rejected
   provider: go
@@ -813,8 +813,8 @@ retired:
   reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
     disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
-  count: 1
+  last_seen: '2026-12-06'
+  count: 2
 - model_name: text-embedding-3-small-go
   state: rejected
   provider: go
@@ -824,5 +824,158 @@ retired:
   reason: 'HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model
     does not support this protocol."}}'
   first_seen: '2026-11-29'
-  last_seen: '2026-11-29'
+  last_seen: '2026-12-06'
+  count: 2
+- model_name: beam-free-go
+  state: retired
+  provider: go
+  upstream_id: beam-free
+  reason_class: deprecated
+  status: 410
+  reason: 'HTTP 410: {"type":"error","error":{"type":"ModelDeprecated","message":"Model
+    beam-free has been deprecated. Use beam-contributor instead."},"metadata":{"model":"beam-free","replacement":"beam-contributor"}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: beam-free-go
+    litellm_params:
+      model: openai/beam-free
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+      drop_params: true
+- model_name: hungerg-free-go
+  state: retired
+  provider: go
+  upstream_id: hungerg-free
+  reason_class: deprecated
+  status: 410
+  reason: 'HTTP 410: {"type":"error","error":{"type":"ModelDeprecated","message":"Model
+    hungerg-free has been deprecated. Use step-5 instead."},"metadata":{"model":"hungerg-free","replacement":"step-5"}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: hungerg-free-go
+    litellm_params:
+      model: openai/hungerg-free
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+- model_name: hy4-flash-free-go
+  state: retired
+  provider: go
+  upstream_id: hy4-flash-free
+  reason_class: http_400
+  status: 400
+  reason: "HTTP 400: {\"error\":{\"type\":\"server_error\",\"message\":\"Model hy4-flash-free
+    isn't included in OpenCode Go. See the models it includes at https://opencode.ai/console/go.\"\
+    }}"
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: hy4-flash-free-go
+    litellm_params:
+      model: openai/hy4-flash-free
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+- model_name: hy4-go
+  state: retired
+  provider: go
+  upstream_id: hy4
+  reason_class: access_disabled
+  status: 403
+  reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
+    disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: hy4-go
+    litellm_params:
+      model: openai/hy4
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+- model_name: kimi-k2.7-code-go
+  state: retired
+  provider: go
+  upstream_id: kimi-k2.7-code
+  reason_class: http_400
+  status: 400
+  reason: "HTTP 400: {\"error\":{\"type\":\"server_error\",\"message\":\"Model kimi-k2.7-code
+    isn't included in OpenCode Go. See the models it includes at https://opencode.ai/console/go.\"\
+    }}"
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: kimi-k2.7-code-go
+    litellm_params:
+      model: openai/kimi-k2.7-code
+      api_base: "https://opencode.ai/zen/go/v1"
+      api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
+- model_name: step-5-preview-go
+  state: retired
+  provider: go
+  upstream_id: step-5-preview
+  reason_class: access_disabled
+  status: 403
+  reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
+    disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: step-5-preview-go
+    litellm_params:
+      model: openai/step-5-preview
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
+- model_name: ergo-ollama
+  state: rejected
+  provider: ollama
+  upstream_id: ergo
+  reason_class: http_429
+  status: 429
+  reason: "HTTP 429: {\"error\":{\"message\":\"you (gulasz101) have reached your weekly
+    usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage
+    credits: https://ollama.com/settings (ref: c6e2f329-93db-4541-b944-09990e4fc2f5)\"\
+    ,\"type\":\"api_error\",\"param\":null,\"code\":null}}\n"
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+- model_name: glm-5.4-go
+  state: rejected
+  provider: go
+  upstream_id: glm-5.4
+  reason_class: access_disabled
+  status: 403
+  reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
+    disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+- model_name: glm-5.4-ollama
+  state: rejected
+  provider: ollama
+  upstream_id: glm-5.4
+  reason_class: http_429
+  status: 429
+  reason: "HTTP 429: {\"error\":{\"message\":\"you (gulasz101) have reached your weekly
+    usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage
+    credits: https://ollama.com/settings (ref: 4ee3da94-063e-41d3-89e0-379cd9f0412e)\"\
+    ,\"type\":\"api_error\",\"param\":null,\"code\":null}}\n"
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+- model_name: subq-savant-1.4-free-go
+  state: rejected
+  provider: go
+  upstream_id: subq-savant-1.4-free
+  reason_class: access_disabled
+  status: 403
+  reason: 'HTTP 403: {"error":{"type":"permission_error","message":"Model access is
+    disabled. Change model access at https://opencode.ai/console/wrk_01KXTGFFFC4XBA5T9P8TVVQTB8/go."}}'
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
   count: 1
