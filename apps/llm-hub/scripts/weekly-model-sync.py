@@ -76,6 +76,19 @@ GO_BARE_ROUTES = {"deepseek-v4.1-flash", "qwen3.8-flash"}
 # Derived / purpose-built Go routes that are not generated from the upstream catalogue.
 GO_DERIVED_ROUTES = {"hindsight-consolidation-go"}
 
+# Catalogue ids the plan serves and we deliberately do NOT route (GUL-2889).
+# `hy4-preview` is a preview thinking id: at the caller shape the audit probes
+# (one real question, max_tokens=1024) it spends 1024/1024 tokens on reasoning
+# and answers 200 with empty content, and it only starts emitting text after
+# ~800 thinking tokens. A route-level max_tokens is a default for requests that
+# omit one, not a floor under the caller's cap, so the trap cannot be fixed
+# from the route side. Lifetime spend logs showed 9 calls, every one of them a
+# weekly-model-sync probe, and no manifest, Hermes profile or Open WebUI list
+# named it. Hy stays routed as `hy4-flash-go` (answers at the same shape) and
+# `hy4-ollama`. Listing the id here is what stops desired_model_names() from
+# re-adding the route on the next run.
+GO_SKIP_UPSTREAM = {"hy4-preview"}
+
 # ---------------------------------------------------------------------------
 # Route audit (GUL-2009)
 # ---------------------------------------------------------------------------
@@ -397,6 +410,8 @@ def desired_model_names(ollama_ids: set[str], go_ids: set[str]) -> set[str]:
     for oid in ollama_ids:
         desired.add(map_ollama_name(oid))
     for gid in go_ids:
+        if gid in GO_SKIP_UPSTREAM:
+            continue
         desired.update(map_go_name(gid))
     desired.update(GO_BARE_ROUTES)
     desired.update(GO_DERIVED_ROUTES)
@@ -788,8 +803,34 @@ def upstream_id_for_model(
     return None
 
 
+PROVIDER_PREFIXES = ("openai/", "ollama/", "ollama_chat/", "deepseek/", "openrouter/", "anthropic/")
+
+
+def wire_model_name(upstream_id: str) -> str:
+    """What LiteLLM actually puts on the wire for this route.
+
+    `litellm_params.model` carries a provider prefix (`openai/minimax-m3.1-flash`)
+    that LiteLLM strips before it calls the provider. A probe that sends the
+    prefixed string is asking the provider for a model that does not exist, and
+    the 400 it gets looks exactly like a dead route - which is how four working
+    ids were reported as gone (GUL-2882). Probe the wire name or the verdict is
+    about the probe, not the route.
+    """
+    for prefix in PROVIDER_PREFIXES:
+        if upstream_id.startswith(prefix):
+            return upstream_id[len(prefix):]
+    return upstream_id
+
+
 def probe_model(
-    model_name: str, upstream_id: str, provider: str, key: str, *, max_tokens: int = 400, timeout: int = 120
+    model_name: str,
+    upstream_id: str,
+    provider: str,
+    key: str,
+    *,
+    max_tokens: int = 400,
+    timeout: int = 120,
+    prompt: str | None = None,
 ) -> dict:
     """Probe the upstream provider directly with a real chat completion."""
     if provider == "ollama":
@@ -818,8 +859,8 @@ def probe_model(
         return {"ok": False, "latency_ms": 0, "content": "", "error": f"Unknown provider {provider}"}
 
     payload = json.dumps({
-        "model": upstream_id,
-        "messages": [{"role": "user", "content": f"Say exactly: {model_name} is online"}],
+        "model": wire_model_name(upstream_id),
+        "messages": [{"role": "user", "content": prompt or f"Say exactly: {model_name} is online"}],
         "max_tokens": max_tokens,
     }).encode("utf-8")
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
@@ -837,6 +878,8 @@ def probe_model(
                 "latency_ms": latency,
                 "content": content,
                 "reasoning": reasoning,
+                "finish_reason": body.get("choices", [{}])[0].get("finish_reason"),
+                "usage": body.get("usage") or {},
                 "error": None,
             }
     except urllib.error.HTTPError as e:
@@ -1128,6 +1171,120 @@ def report_route_audit(results: list[dict]) -> None:
         print(f"  KEEP   {r['model_name']}  unverified: {r['reason'][:90]}")
 
 
+# --- Caller shape: does the route answer, not just accept? (GUL-2882) ------
+#
+# The 16-token probe above answers one question: is this name served at all. It
+# cannot answer the question a caller actually asks. A thinking model can spend
+# the whole output budget on reasoning and come back 200 with empty content, and
+# a plan can accept a name and refuse it at a realistic request shape - both read
+# as `ok` at 16 tokens, both dead-end in production. So every route that passed
+# the short probe on a flat-rate lane gets one more call, in a caller's shape.
+
+REAL_SHAPE_MAX_TOKENS = 1024
+REAL_SHAPE_PROMPT = (
+    "Name one command you would run first on a pod stuck in CrashLoopBackOff and "
+    "say why, in one sentence. Then stop."
+)
+# Share of the output budget a route may burn on reasoning and still call itself
+# working: above this, with no content and finish=length, the caller got nothing.
+HOLLOW_REASONING_SHARE = 0.95
+
+
+def classify_real_shape(result: dict) -> tuple[str, str, int | None]:
+    """served | hollow | reasoning_only | empty | permanent | transient, note, code.
+
+    hollow = 200, no content, reasoning ate the whole budget and finish=length:
+             the route answers, but a caller at that budget gets nothing back.
+    empty  = 200 with no content and no reasoning to explain it.
+    """
+    if not result.get("ok"):
+        status, code, reason = _classify_probe(result)
+        if status == "permanent":
+            return "permanent", reason[:200], code
+        return "transient", reason[:200], code
+    content = str(result.get("content") or "")
+    reasoning = str(result.get("reasoning") or "")
+    usage = result.get("usage") or {}
+    completion = int(usage.get("completion_tokens") or 0)
+    thinking = int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
+    finish = str(result.get("finish_reason") or "")
+    if content:
+        return "served", f"{len(content)}ch in {result.get('latency_ms', 0)}ms", None
+    if completion and thinking >= HOLLOW_REASONING_SHARE * completion and finish == "length":
+        return "hollow", (
+            f"no answer at max_tokens={REAL_SHAPE_MAX_TOKENS}: {thinking}/{completion} "
+            f"output tokens spent reasoning, finish=length"
+        ), None
+    if reasoning:
+        return "reasoning_only", f"no content, {len(reasoning)}ch reasoning, finish={finish or '?'}", None
+    return "empty", f"no content, completion={completion}, finish={finish or '?'}", None
+
+
+def audit_real_shape(results: list[dict], provider_keys: dict[str, str], *, workers: int = 8) -> list[dict]:
+    """One caller-shaped call per hosted route the short probe passed.
+
+    Flat-rate lanes only (OpenCode Go, Ollama Cloud): a metered provider bills
+    every one of these tokens for a weekly check, so DeepSeek API is left to its
+    own probes.
+
+    A `permanent` answer is written back into `results` as a refusal, so the
+    existing archive path retires a route the plan refuses at real request shape -
+    the failure this check exists to catch. `hollow`/`empty` are reported and
+    force exit 3: an empty answer at one budget is not proof the route is dead
+    (a thinking model answers at a higher budget), so retiring it stays the
+    owner's call.
+    """
+    targets = [
+        r for r in results
+        if r["status"] == "ok" and r.get("provider") in ("go", "ollama") and r.get("upstream_id")
+    ]
+    if not targets:
+        return []
+
+    def check_one(r: dict) -> dict:
+        probe = probe_model(
+            r["model_name"], r["upstream_id"], r["provider"],
+            _probe_key(provider_keys, r["provider"]),
+            max_tokens=REAL_SHAPE_MAX_TOKENS, timeout=180, prompt=REAL_SHAPE_PROMPT,
+        )
+        status, note, code = classify_real_shape(probe)
+        return {"model_name": r["model_name"], "upstream_id": r["upstream_id"],
+                "provider": r["provider"], "status": status, "note": note, "code": code,
+                "latency_ms": probe.get("latency_ms", 0)}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        checks = list(pool.map(check_one, targets))
+    rows = {r["model_name"]: r for r in results}
+    for check in checks:
+        if check["status"] == "permanent":
+            row = rows[check["model_name"]]
+            row["status"] = "permanent"
+            row["code"] = check["code"]
+            row["reason"] = f"refused at real request shape - {check['note']}"
+    return sorted(checks, key=lambda c: c["model_name"])
+
+
+def report_real_shape(checks: list[dict]) -> None:
+    """Second table, same shape as the first: what a caller actually gets back."""
+    if not checks:
+        return
+    served = [c for c in checks if c["status"] == "served"]
+    refused = [c for c in checks if c["status"] == "permanent"]
+    mute = [c for c in checks if c["status"] in ("hollow", "reasoning_only", "empty")]
+    unverified = [c for c in checks if c["status"] == "transient"]
+    print(f"\n-- Route audit, caller shape (one {REAL_SHAPE_MAX_TOKENS}-token call each) --")
+    print(f"  answers:        {len(served)}")
+    print(f"  refused here:   {len(refused)}  <- archived: the plan will not serve the real shape")
+    print(f"  no answer:      {len(mute)}  <- routed, but a caller at this budget gets nothing")
+    print(f"  unverified:     {len(unverified)}")
+    for c in mute:
+        print(f"  SILENT {c['model_name']}  ({c['provider']}/{c['upstream_id']}): {c['note']}")
+    for c in refused:
+        print(f"  RETIRE {c['model_name']}  {c['note']}")
+    for c in unverified:
+        print(f"  KEEP   {c['model_name']}  unverified: {c['note']}")
+
+
 def load_ledger() -> dict:
     if not RETIRED_LEDGER.exists():
         return {"retired": []}
@@ -1337,10 +1494,19 @@ def main() -> int:
               + ", ".join(sorted(dead_defaults)))
         print("!! Pick a new default in apps/llm-hub/openwebui-helm-release.yaml.")
 
+    # Filled by the caller-shape check below (GUL-2882); empty when the audit is
+    # skipped, which is why it is defined before exit_code closes over it.
+    real_shape_checks: list[dict] = []
+
     def exit_code() -> int:
         """3 when something still needs the owner: a dead upstream reference, a dead
-        Open WebUI default, or a hand-written route the upstream refuses."""
-        return 3 if (dead_upstreams or dead_defaults or refused_handwritten) else 0
+        Open WebUI default, a hand-written route the upstream refuses, or a route
+        that accepts a call and hands the caller nothing back at a real budget."""
+        silent = {
+            c["model_name"] for c in real_shape_checks
+            if c["status"] in ("hollow", "empty", "reasoning_only")
+        }
+        return 3 if (dead_upstreams or dead_defaults or refused_handwritten or silent) else 0
 
     # ------------------------------------------------------------------
     # Route audit (GUL-2009): probe what the hub already advertises
@@ -1361,6 +1527,16 @@ def main() -> int:
     else:
         audit_results = audit_routes(litellm_data, provider_keys)
         report_route_audit(audit_results)
+        # GUL-2882: the table above only proves a name is accepted. Ask the same
+        # routes one caller-shaped question and let a refusal here feed the same
+        # archive path, so a route the plan will not serve at real shape does not
+        # stay in /v1/models for the next caller.
+        real_shape_checks = audit_real_shape(audit_results, provider_keys)
+        report_real_shape(real_shape_checks)
+        moved = [c for c in real_shape_checks if c["status"] == "permanent"]
+        if moved:
+            print(f"  (re-audit) {len(moved)} route(s) refused only at real shape "
+                  f"-> moved to retired in the table above")
 
     refused_routes = {r["model_name"] for r in audit_results if r["status"] == "permanent"}
 

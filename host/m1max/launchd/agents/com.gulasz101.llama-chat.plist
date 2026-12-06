@@ -39,5 +39,16 @@
 
     <key>ProcessType</key>
     <string>Interactive</string>
+
+    <!-- GUL-2877: Qwen4 needs llama.cpp >= v1.1.1 (qwen4exp, 2026-12-03). The
+         Homebrew build on this Mac is b9580 from June and cannot load it, and
+         the box has no Metal compiler to build from source. Upstream's prebuilt
+         macOS arm64 tarball is unpacked here; drop this key to fall back to
+         /opt/homebrew/bin/llama-server for the Qwen3.6 files. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>LLAMA_SERVER</key>
+        <string>/Users/wojciechgula/bin/llama-b13032/llama-b13032/llama-server</string>
+    </dict>
 </dict>
 </plist>
