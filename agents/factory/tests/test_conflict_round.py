@@ -294,8 +294,11 @@ class ConflictJudge(ConflictCase):
         parents = self.git(self.origin, "rev-list", "--parents", "-n", "1", pushed).stdout.split()[1:]
         self.assertEqual(parents, [head, base],
                          "the push must be one merge commit of the checked head and the base")
+        # head..pushed holds exactly the base tip and the merge itself: a merge line
+        # makes the count 2, and the round may not pile a fixup commit on top of it.
         self.assertEqual(self.git(self.origin, "rev-list", "--count",
-                                  "%s..%s" % (head, pushed)).stdout.strip(), "1")
+                                  "%s..%s" % (head, pushed)).stdout.strip(), "2",
+                         "the round must add nothing beyond the engine's merge of the base")
         self.assertEqual(st["pr"]["head"], pushed, "the PR head must move to the merge commit")
         self.assertEqual(st.get("conflict", {}).get("count"), 1)
         self.assertTrue(self.stage_issues("review"), "no review stage was opened again")
