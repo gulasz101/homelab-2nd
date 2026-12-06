@@ -280,13 +280,23 @@ spec:
         # 2026-11-15 with the real refresh key: `iceman-contributor-free-go` ->
         # 400 "Model iceman-contributor-free does not support structured
         # output" on every delta-ops call, and the router then hopped anyway.
-        # `hungerg-free-go`, same payload shape, same key: 5/5 x 200 with
-        # schema-valid JSON, 0.76-1.5 s, `billing_source: go` (GUL-2357) - the
-        # fastest route that answers this call without spending a metered
-        # token. So the old pairing spent one failed hop (~60 s slow-call tail)
-        # per refresh to land elsewhere. Reflect keeps iceman - it asks for
-        # prose, not a schema, and it is the faster one there.
-        HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MODEL: hungerg-free-go
+        # GUL-2859 (2026-12-06): hungerg died upstream - `410 deprecated`, archived
+        # by the weekly sync in GUL-2858 - so this lane goes to the M1 Max rather
+        # than hunting another free cloud route. Measured on the REAL refresh
+        # payload (10,528 tokens, replayed byte-for-byte out of `llm_requests`),
+        # route `hindsight-refresh-local` (qwen3.6-35b-a3b, thinking off):
+        # 200, finish=stop, 0 bytes of reasoning, schema-valid JSON with 4-6 delta
+        # operations, 2.6-5 min per call - the slow end is two consolidation jobs
+        # sharing the same llama-server. Every free cloud candidate measured
+        # failing at this size: the Go thinking models burn the 16,000-token cap
+        # on reasoning and return empty content, four ids the Go plan dropped
+        # answer 400 "isn't included in OpenCode Go", freellmapi rejects a 10.5k
+        # prompt as too large, and ollama.com no longer serves gpt-oss:120b.
+        # Cost: zero tokens and no allowance spent. The price is M1 Max time, so
+        # the refresh budget below is raised to fit a queued local call, and there
+        # is no cloud fallback on purpose - a background refresh must never be the
+        # thing that spends money. A missed refresh retries next hour.
+        HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MODEL: hindsight-refresh-local
         HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_MAX_RETRIES: "1"
         # Ollama answers a reflect call in ~2 s; iceman 3.2-5.7 s at reflect
         # size (2026-11-13). The budgets stay generous on
@@ -294,7 +304,13 @@ spec:
         # than to cancel and retry, because a cancelled reflect call becomes a
         # re-queued operation.
         HINDSIGHT_API_REFLECT_LLM_TIMEOUT: "120"
-        HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_TIMEOUT: "300"
+        # GUL-2859: a local refresh call measured 263 s and 290 s on a quiet-ish
+        # box, and 625 s when three consolidation calls already held the
+        # llama.cpp slots. 300 s was never going to survive that, so: 960 s outer
+        # and 900 s on the route - above the worst measurement, still bounded, so
+        # a deep queue does not turn into a permanently stale mental model and a
+        # genuinely stuck call still gives up.
+        HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_TIMEOUT: "960"
         HINDSIGHT_API_REFLECT_WALL_TIMEOUT: "600"
         # GUL-97 (2026-10-22): outer budget for ONE consolidation LLM call.
         # LiteLLM gives MiniMax 120 s and then falls back to DeepSeek on the
