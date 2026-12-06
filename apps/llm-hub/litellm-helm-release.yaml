@@ -139,7 +139,7 @@ spec:
       # `environmentSecrets: [litellm-provider-keys]` below injects every key
       # in that Secret under its own name, so a new key needs no extraEnvVars
       # entry - only this bump, or the running pod keeps the old env.
-      litellm.provider-keys-revision: "3"
+      litellm.provider-keys-revision: "4"
 
     # Pre-call hook that normalizes the OpenCode Go session header (ADR-029).
     # LiteLLM loads a callback named in litellm_settings.callbacks by file path
@@ -759,6 +759,69 @@ spec:
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
 
+      # ---------------------------------------------------------------------
+      # Google Gemini on the AI Studio key (GUL-2858 follow-up, 2026-12-06).
+      #
+      # Key: GEMINI_API_KEY in the litellm-provider-keys Secret - the same key
+      # Wojtek's own image pipeline (SR star office UI art, scripts/art in
+      # star-office-ui-fork) signs with. One key, one place, one consumer file.
+      #
+      # Surface: the OpenAI-compatible endpoint of the Gemini API, the same
+      # `openai/<id>` + api_base pattern Ollama Cloud uses, so the payload that
+      # was probed is the payload the hub forwards. Native `gemini/` was not
+      # used on purpose: it hides which upstream surface a route rides, and
+      # Open WebUI's streaming and tool calls were verified against this one.
+      #
+      # Route name = upstream id, no suffix: the id already names the vendor,
+      # and a `-gemini` suffix would read as a second provider.
+      #
+      # Every entry below answered one real chat/completions call on
+      # 2026-12-06 (content `ROUTE-OK`, finish_reason `stop`, 0.5-6.6 s).
+      # Scope narrowed by the owner the same day: Gemini 4, gemini-flash-latest,
+      # gemini-flash-lite-latest. The other twelve probed chat routes (Gemini 3
+      # family, gemini-pro-latest, gemma-4-*) were removed from this PR on his
+      # word - they probe fine, he simply does not want them on the hub. Adding
+      # one back is a one-block change; re-probe it before you do.
+      # Deliberately NOT routed, all for the same reason - a chat route that
+      # cannot return chat text is a trap in the picker (GUL-2009):
+      #   * Interactions-API-only models: antigravity-preview-*, deep-research-*,
+      #     gemini-omni-* -> "This model only supports Interactions API" (400)
+      #   * image models (gemini-*-image, nano-banana-*, gemini-nano-banana-2.1):
+      #     answer 200 with an image and no text
+      #   * TTS and Lyria (audio): 400 "response modalities / unhandled audio/wav"
+      #   * gemini-2.5-pro / -flash / -flash-lite / gemini-4-argon: 404 "no longer
+      #     available to new users" on this key - they answer for nobody here
+      #   * gemini-2.5-computer-use, gemini-robotics-er-2, gemini-3.5-transcribe:
+      #     tool/protocol-locked, not chat
+      # ---------------------------------------------------------------------
+      - model_name: gemini-4-carbon
+        litellm_params:
+          model: openai/gemini-4-carbon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-hydrogen
+        litellm_params:
+          model: openai/gemini-4-hydrogen
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-neon
+        litellm_params:
+          model: openai/gemini-4-neon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      # Moving aliases: they always resolve to the current flash / flash-lite /
+      # pro. Kept as routes so a pin can follow an upgrade without a rename.
+      - model_name: gemini-flash-latest
+        litellm_params:
+          model: openai/gemini-flash-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-flash-lite-latest
+        litellm_params:
+          model: openai/gemini-flash-lite-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+
       router_settings:
         # Fallback chain for the OpenChamber runner lanes (SOU-104 fix, 2026-10-15).
         # The Alibaba-hosted qwen3.8-flash behind the OpenCode Go gateway
@@ -817,6 +880,21 @@ spec:
         - {"qwen3.8-flash": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash": ["deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama"]}
+        # GUL-2863 (2026-12-06): the Morning Brew writer is `beam-contributor-go` since the
+        # owner repinned it (2026-12-06); before that it was `glm-5.3-flash-ollama`
+        # (GUL-2560) and it sat in NO chain, so ollama.com's weekly wall dropped all 49
+        # items twice - GUL-2648 (4 Dec) and GUL-2761 (5 Dec). The 429 names the account,
+        # not one model: PR #367 shows two more Ollama routes on the same wall.
+        # Measured 2026-12-06, real 26k-char writer item through
+        # https://llm.voitech.dev/v1/chat/completions: beam-contributor-go 200,
+        # finish_reason=stop, 11.6 s; glm-5.3-flash-ollama 429 "you (gulasz101) have
+        # reached your weekly usage limit"; qwen3.8-flash and auto-freellmapi answered 200
+        # on a short prompt but are unproven as writers, so they are not in the chain.
+        # Two vendors, so one wall cannot take both: a Go wall lands on the Ollama writer,
+        # an ollama.com wall lands on the Go route. The second hop covers "route retired"
+        # (HTTP 410, the GUL-2560 failure), not a quota wall.
+        - {"beam-contributor-go": ["glm-5.3-flash-ollama", "deepseek-v4.1-flash-go"]}
+        - {"glm-5.3-flash-ollama": ["deepseek-v4.1-flash-go"]}
         - {"qwen3.8-flash-go": ["deepseek-v4.1-flash-ollama"]}
         - {"hindsight-consolidation-go": ["deepseek-v4.1-flash-go", "deepseek-v4.1-flash-ollama"]}
         # GUL-2037: Hindsight retain + consolidation (and Bill's Hermes profile,
