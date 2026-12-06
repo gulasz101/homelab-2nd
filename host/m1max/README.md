@@ -122,6 +122,21 @@ a directory in `~/models`, not a single file:
 `llama-chat.sh` turns each optional file into its flags, so dropping a feature means deleting
 the file. A flat `~/models/<key>.gguf` still works — that is the Qwen3.6 layout.
 
+Measured 2026-12-06, first start with live Hindsight traffic on it (2 slots, 64k, q8_0 KV):
+
+| | Qwen3.6 (before) | Qwen4 (after) |
+|---|---|---|
+| `llama-server` RSS | 14.3 GiB | **23.1 GiB** (weights + MTP + mmproj + KV; the 11.5 GB engram is *not* in it) |
+| swap in use | 3.9-4.8 GB of 5.1 GB | **1.7 GB of 3.1 GB** |
+| wired down | 22.4 GiB | 25.3 GiB |
+| prefill | ~410-500 tok/s | **420-560 tok/s** (9k-token prompt) |
+| decode | ~53 tok/s solo | **24 tok/s** while another slot was generating (not measured solo) |
+| memory free | 9-11 % | 9 % |
+
+The engram being absent from RSS is the proof that `--lazy-mode on` does what the model card
+claims: 34.9 GB of files on disk, 23.1 GiB resident. `llama-server` prints nothing about `--ple`
+or the load mode, so this ratio — not a log line — is the check.
+
 A local image job (ideogram4, flux2-klein) needs about 17 GB, so both at once do not fit. The
 image worker calls `~/.local/bin/gpu-slot.sh begin <engine>` before a local job (llama-server is
 stopped with `launchctl bootout`) and `end` after it (`launchctl bootstrap` starts it again).

@@ -26,8 +26,10 @@
 #   status          one line: loaded or not, which model is resident, marker or not.
 #   use <key> [ctx] [parallel] [identifier]
 #                   switch the resident model, i.e. the one the keeper keeps
-#                   loaded. <key> is a file stem in ~/models (~/models/<key>.gguf,
-#                   plus ~/models/<key>.mmproj.gguf for vision); identifier is the
+#                   loaded. <key> is a model under ~/models — either a file stem
+#                   (~/models/<key>.gguf plus ~/models/<key>.mmproj.gguf) or a
+#                   directory (~/models/<key>/ with weights, engram, mtp, mmproj;
+#                   GUL-2877); identifier is the
 #                   API alias. Stops the current one first and refuses while an
 #                   image job holds the slot (exit 75). Recorded in
 #                   $STATE_DIR/resident so a reboot keeps it switched.
