@@ -899,21 +899,21 @@ spec:
         # reached your weekly usage limit"; qwen3.8-flash and auto-freellmapi answered 200
         # on a short prompt but are unproven as writers, so they are not in the chain.
         # Two vendors, so one wall cannot take both: a Go wall lands on the Ollama writer,
-        # an ollama.com wall lands on the free pool. The last hop covers "route retired"
+        # an ollama.com wall lands on the Go route. The second hop covers "route retired"
         # (HTTP 410, the GUL-2560 failure), not a quota wall.
-        #
-        # GUL-2863 live check (2026-12-06, after the merge, pod on v87): the Go route
-        # cannot sit in a fallback position. The proxy stamps x-opencode-session in
-        # async_pre_call_hook, which runs once per request, before routing; a fallback
-        # call is issued by the router and arrives without the header, so OpenCode Go
-        # answers "Request is missing x-opencode-session and cannot be routed
-        # efficiently". Requesting glm-5.3-flash-ollama after the merge logged
-        # "Trying to fallback b/w models" -> BadRequestError (missing session) ->
-        # deepseek-v4.1-flash-ollama 429, and the caller got a 429. A -go hop is a dead
-        # end; only non-Go routes can hold a fallback slot. auto-freellmapi is the
-        # non-Go route that answered 200 with clean Polish prose on both probes
-        # (2026-12-06) and is already the free-pool hop for beam-ollama (GUL-2037).
-        - {"beam-contributor-go": ["glm-5.3-flash-ollama", "auto-freellmapi"]}
+        # GUL-2895 (2026-12-06): the owner's ruling, and it is the measured one. The
+        # stamp comes from the ENTRY model, not the hop: this chain is entered at
+        # `beam-contributor-go`, so `async_pre_call_hook` has already stamped
+        # `x-opencode-session` and every later hop carries it. Measured through the live
+        # router (dead primary, real key): beam-contributor-go -> glm-5.3-flash-ollama
+        # (the 429 wall) -> deepseek-v4.1-flash-go answered 200. The same Go hop entered
+        # AT `glm-5.3-flash-ollama` answers 400 "Request is missing x-opencode-session",
+        # which is the failure GUL-2863 saw - it requested the Ollama route directly.
+        # So the rule is per edge, not per target: a Go hop needs a `-go` (or
+        # OPENCODE_GO_UNSUFFIXED) source, and behind one it is the flat-fee hop that
+        # keeps working on the day the Ollama allowance is gone.
+        # apps/llm-hub/tests/fallback-edges-check.sh enforces exactly that.
+        - {"beam-contributor-go": ["glm-5.3-flash-ollama", "deepseek-v4.1-flash-go"]}
         - {"glm-5.3-flash-ollama": ["auto-freellmapi"]}
         - {"qwen3.8-flash-go": ["deepseek-v4.1-flash-ollama"]}
         - {"hindsight-consolidation-go": ["deepseek-v4.1-flash-go", "deepseek-v4.1-flash-ollama"]}
