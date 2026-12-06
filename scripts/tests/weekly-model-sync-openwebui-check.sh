@@ -106,7 +106,11 @@ if default is not None and pinned is not None:
     missing = sorted(set(default + pinned) - routed)
     check("AC-4", not missing, "every Open WebUI default and pin has a LiteLLM route"
           + (f" (missing: {', '.join(missing)})" if missing else ""))
-    check("AC-4", default == ["beam-free-go"], f"default is beam-free-go ({default})")
+    # The literal here is deliberate: it is the review tripwire for "the sync
+    # changed the owner's default". GUL-2858: beam-free-go was archived (410),
+    # so the default is now beam-contributor-go. Change this line only with an
+    # owner decision in the PR that changes DEFAULT_MODELS.
+    check("AC-4", default == ["beam-contributor-go"], f"default is beam-contributor-go ({default})")
 
 sys.exit(1 if failed else 0)
 PY

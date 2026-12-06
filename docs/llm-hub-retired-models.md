@@ -18,30 +18,40 @@ re-probed every week and adds itself once the provider serves it.
 
 | model | state | provider | last seen | status | why |
 |---|---|---|---|---|---|
-| `text-embedding-3-small-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `qwen3.8-max-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `qwen3.7-plus-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `qwen3-embedding-8b-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `muse-spark-1.2-contributor-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `minimax-m3-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `mimo-v2.6-pro-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `mimo-v2.6-flash-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `text-embedding-3-small-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `subq-savant-1.4-free-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `step-5-preview-go` | retired | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `qwen3.8-max-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `qwen3.7-plus-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `qwen3-embedding-8b-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `muse-spark-1.2-contributor-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `minimax-m3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `mimo-v2.6-pro-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `mimo-v2.6-flash-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `kimi-k3.1-pro-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `kimi-k3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `kimi-k2.7-code-go` | retired | go | 2026-12-06 | 400 | HTTP 400: {"error":{"type":"server_error","message":"Model kimi-k2.7-code isn't included in OpenCode Go. See the models it includes at https |
+| `jev-1.14-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `hy4-go` | retired | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `hy4-flash-free-go` | retired | go | 2026-12-06 | 400 | HTTP 400: {"error":{"type":"server_error","message":"Model hy4-flash-free isn't included in OpenCode Go. See the models it includes at https |
+| `hy3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `hungerg-free-go` | retired | go | 2026-12-06 | 410 | HTTP 410: {"type":"error","error":{"type":"ModelDeprecated","message":"Model hungerg-free has been deprecated. Use step-5 instead."},"metada |
+| `grok-4.7-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `gpt-6-luna-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `gpt-6-luna-decision-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `gpt-5.6-luna-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `glm-5.4-ollama` | rejected | ollama | 2026-12-06 | 429 | HTTP 429: {"error":{"message":"you (gulasz101) have reached your weekly usage limit, upgrade for higher limits: https://ollama.com/upgrade o |
+| `glm-5.4-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `glm-5.3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `gemini-embedding-2-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `gemini-decision-1-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `gemini-4-argon-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `ergo-ollama` | rejected | ollama | 2026-12-06 | 429 | HTTP 429: {"error":{"message":"you (gulasz101) have reached your weekly usage limit, upgrade for higher limits: https://ollama.com/upgrade o |
+| `deepseek-v4-pro-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `clef-27b-ollama` | rejected | ollama | 2026-12-06 | 400 | HTTP 400: {"error":{"message":"clef:27b is a decision model and only supports /v1/systemone (ref: 8fef863c-9b39-4675-af60-9f14c3a11981)","ty |
+| `claude-haiku-5-5-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
+| `beam-free-go` | retired | go | 2026-12-06 | 410 | HTTP 410: {"type":"error","error":{"type":"ModelDeprecated","message":"Model beam-free has been deprecated. Use beam-contributor instead."}, |
 | `longcat-2.5-free-go` | retired | go | 2026-11-29 | 410 | HTTP 410: {"type":"error","error":{"type":"ModelDeprecated","message":"Model longcat-2.5-free has been deprecated. Use longcat-2.5 instead." |
-| `kimi-k3.1-pro-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `kimi-k3-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `jev-1.14-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `hy3-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `grok-4.7-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `gpt-6-luna-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `gpt-6-luna-decision-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `gpt-5.6-luna-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `glm-5.3-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `gemini-embedding-2-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `gemini-decision-1-go` | rejected | go | 2026-11-29 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
-| `gemini-4-argon-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `deepseek-v4-pro-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
-| `clef-27b-ollama` | rejected | ollama | 2026-11-29 | 400 | HTTP 400: {"error":{"message":"clef:27b is a decision model and only supports /v1/systemone (ref: bc0a1818-147f-4fdd-b0cb-34612a7a66d7)","ty |
-| `claude-haiku-5-5-go` | rejected | go | 2026-11-29 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
 | `space-bunny-free-go` | retired | go | 2026-11-22 | 400 | HTTP 400: {"error":{"type":"server_error","message":"Model space-bunny-free isn't included in OpenCode Go. See the models it includes at htt |
 | `qwen3.8-max-go` | retired | go | 2026-11-22 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
 | `qwen3.7-plus-go` | retired | go | 2026-11-22 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
