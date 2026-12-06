@@ -3,10 +3,11 @@
 # gpu-slot.sh — one GPU slot on the M1 Max, shared by the local LLM and the local
 # image engines (GUL-1431).
 #
-# The M1 Max has 32 GB. Qwen3.6-35B-A3B (GGUF UD-IQ4_XS) served by llama.cpp
-# `llama-server` (launchd com.gulasz101.llama-chat, host/m1max/bin/llama-chat.sh;
-# LM Studio until GUL-2643) holds about 19.4 GB at 128k context and 3 slots
-# (measured 2026-12-03). One Ideogram 4 job
+# The M1 Max has 32 GB. Qwen4-35B-A3B (GGUF UD-IQ4_XS weights 20.5 GB, its 20B
+# n-gram table 11.5 GB read lazily off SSD, MTP head 2.0 GB) served by llama.cpp
+# `llama-server` (launchd com.gulasz101.llama-chat, host/m1max/bin/llama-chat.sh,
+# engine b13032 since GUL-2877; LM Studio until GUL-2643) holds about 21 GB at
+# 64k context and 2 slots (measured 2026-12-06). One Ideogram 4 job
 # needs about 17-18 GB. Both
 # together would push the box past the GPU limit, so they take turns, and the
 # owner ruled that images win:
@@ -25,8 +26,10 @@
 #   status          one line: loaded or not, which model is resident, marker or not.
 #   use <key> [ctx] [parallel] [identifier]
 #                   switch the resident model, i.e. the one the keeper keeps
-#                   loaded. <key> is a file stem in ~/models (~/models/<key>.gguf,
-#                   plus ~/models/<key>.mmproj.gguf for vision); identifier is the
+#                   loaded. <key> is a model under ~/models — either a file stem
+#                   (~/models/<key>.gguf plus ~/models/<key>.mmproj.gguf) or a
+#                   directory (~/models/<key>/ with weights, engram, mtp, mmproj;
+#                   GUL-2877); identifier is the
 #                   API alias. Stops the current one first and refuses while an
 #                   image job holds the slot (exit 75). Recorded in
 #                   $STATE_DIR/resident so a reboot keeps it switched.
@@ -46,9 +49,10 @@
 # Only ONE model may be resident, and the homelab's LiteLLM routes are written
 # for the default one. llama-server answers any model name with the model it
 # runs, so switching the resident model changes what every local route
-# returns — and a text-only model breaks Karakeep's image tagging (the
-# qwen3.6-35b-a3b-local-nothink route needs vision). Use `use` for a session,
-# `release` when you are done, and check `status` before blaming the cluster.
+# returns — and a model with no `mmproj.gguf` in its directory breaks Karakeep's
+# image tagging (the qwen4-35b-a3b-local-nothink route needs vision). Use `use`
+# for a session, `release` when you are done, and check `status` before blaming
+# the cluster.
 #
 # "Loaded" means llama-server answers on $LLAMA_URL: /slots tells idle from
 # generating (any slot is_processing), a 503 means it is still loading the
@@ -71,9 +75,9 @@ LLAMA_PLIST="${LLAMA_PLIST:-$HOME/Library/LaunchAgents/$LLAMA_LABEL.plist}"
 LLAMA_URL="${LLAMA_URL:-http://127.0.0.1:1234}"
 LAUNCH_DOMAIN="${LAUNCH_DOMAIN:-gui/$(id -u)}"
 LOAD_WAIT_SECS="${GPU_SLOT_LOAD_WAIT_SECS:-180}"
-DEFAULT_KEY="${GPU_SLOT_MODEL_KEY:-qwen3.6-35b-a3b}"
-DEFAULT_CONTEXT="${GPU_SLOT_CONTEXT:-131072}"
-DEFAULT_PARALLEL="${GPU_SLOT_PARALLEL:-3}"
+DEFAULT_KEY="${GPU_SLOT_MODEL_KEY:-qwen4-35b-a3b}"
+DEFAULT_CONTEXT="${GPU_SLOT_CONTEXT:-65536}"
+DEFAULT_PARALLEL="${GPU_SLOT_PARALLEL:-2}"
 STATE_DIR="${GPU_SLOT_STATE_DIR:-$HOME/Library/Application Support/gpu-slot}"
 LOG_FILE="${GPU_SLOT_LOG:-$HOME/Library/Logs/homelab/gpu-slot.log}"
 DRAIN_SECS="${GPU_SLOT_DRAIN_SECS:-90}"
