@@ -164,11 +164,14 @@ spec:
       value: "https://ai-chat.voitech.dev"
     - name: DEFAULT_USER_ROLE
       value: "user"
-      # GUL-1431: default is beam-free-go (owner's choice). The weekly model
-      # sync never changes the default; it goes red if the default loses its
-      # route. Pins follow the routes: the sync drops a pin with no route.
+      # GUL-1431: default is the owner's choice. The weekly model sync never
+      # changes the default; it goes red if the default loses its route. Pins
+      # follow the routes: the sync drops a pin with no route.
+      # GUL-2858 (2026-12-06): beam-free-go answered 410 "deprecated" to the
+      # weekly probe and was archived, so the default moved to beam-contributor-go
+      # - the successor the upstream 410 itself names, probed OK in 585 ms.
     - name: DEFAULT_MODELS
-      value: "beam-free-go"
+      value: "beam-contributor-go"
     - name: DEFAULT_PINNED_MODELS
       value: "deepseek-v4.1-flash-1017-ollama,glm-5.3-flash-ollama,glm-5.3-ollama,hy4-flash-go,kimi-k2.7-code,mimo-v2.6-flash-ollama,minimax-m3.1-flash-go,minimax-m3.1-flash-ollama,qwen3.6-35b-a3b-local"
       # Use LiteLLM proxy for small background tasks too
