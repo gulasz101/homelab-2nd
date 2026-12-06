@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# GUL-2358 part A: the Hindsight mental-model refresh must ride `hungerg-free-go`,
-# and the hindsight gate must reject the dead free Go route it rode before.
+# GUL-2859: the Hindsight mental-model refresh rides `hindsight-refresh-local`
+# (the M1 Max llama-server, `qwen3.6-35b-a3b`, thinking off), and the hindsight
+# gate must reject the dead free Go route the lane rode before.
 #
-# The refresh lane is a `json_schema` call, so it cannot move to iceman (400
-# "does not support structured output", measured 2026-11-15). It moves to
-# `hungerg-free-go`: 5/5 x 200, schema-valid JSON, 0.76-1.5 s, billing_source: go
-# (GUL-2357, 2026-11-29).
+# The refresh lane is a structured-output call at production size, so the free
+# Go tier cannot carry it: those models spend the 16,000-token cap on reasoning
+# and return empty content, and the plan no longer serves four ids the hub still
+# routes. Measured on a real 10,528-token replay out of `llm_requests`: 3/3
+# schema-valid JSON, 0 bytes of reasoning, 263-625 s, zero tokens (GUL-2859,
+# 2026-12-06).
 #
 # Owns AC-1, AC-2, AC-4, AC-6:
-#   AC-1  the gate expects `hungerg-free-go` and REJECTS the dead route - the arms
+#   AC-1  the gate expects `hindsight-refresh-local` and REJECTS the dead route - the arms
 #         of its `case` are lifted out and replayed here against both names;
-#   AC-2  the gate is green on this tree and names `hungerg-free-go` as measured;
+#   AC-2  the gate is green on this tree and names `hindsight-refresh-local` as measured;
 #   AC-4  no live reference to the dead route in apps/ or docs/, bar the
 #         generated archive pair, the append-only ADR and PR #324's own route
 #         line (each exemption printed with its reason, so it is auditable);
@@ -26,7 +29,8 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 RENDER_CHECK="$ROOT/apps/hindsight/tests/render-check.sh"
 HUB_REFS="$ROOT/apps/llm-hub/scripts/hub_refs.py"
-NEW_ROUTE='hungerg-free-go'
+NEW_ROUTE='hindsight-refresh-local'
+MEASURE='GUL-2859'
 # Composed, never spelled: AC-4 greps apps/ and docs/ for the literal, and a
 # check that spelled it would report itself as a live consumer. Same trick for
 # the cluster strings AC-6 scans for.
@@ -103,8 +107,8 @@ ac1() {
   esac
   out=$(replay "$NEW_ROUTE")
   case "$out" in
-    OK*GUL-2357*) ok "the gate accepts $NEW_ROUTE and cites GUL-2357 as the measurement" ;;
-    OK*) bad "the gate accepts $NEW_ROUTE without citing GUL-2357 as the measurement" ;;
+    OK*GUL-2859*) ok "the gate accepts $NEW_ROUTE and cites GUL-2859 as the measurement" ;;
+    OK*) bad "the gate accepts $NEW_ROUTE without citing GUL-2859 as the measurement" ;;
     *) bad "the gate does not accept the measured route $NEW_ROUTE: $out" ;;
   esac
   out=$(replay 'iceman-contributor-free-go')
@@ -139,10 +143,10 @@ ac2() {
     bad "the gate's output never confirms '$NEW_ROUTE' as the rendered refresh pin"
     grep -m3 'REFRESH_LLM_MODEL' "$WORK/render.txt" | sed 's/^/        /'
   fi
-  if grep -qF "refresh model '$NEW_ROUTE'" "$WORK/render.txt" && grep -qF 'GUL-2357' "$WORK/render.txt"; then
-    ok "the gate names $NEW_ROUTE as the measured refresh route (GUL-2357)"
+  if grep -qF "refresh model '$NEW_ROUTE'" "$WORK/render.txt" && grep -qF 'GUL-2859' "$WORK/render.txt"; then
+    ok "the gate names $NEW_ROUTE as the measured refresh route (GUL-2859)"
   else
-    bad "the gate does not name '$NEW_ROUTE' as the measured refresh route with its GUL-2357 measurement"
+    bad "the gate does not name '$NEW_ROUTE' as the measured refresh route with its GUL-2859 measurement"
   fi
 }
 
