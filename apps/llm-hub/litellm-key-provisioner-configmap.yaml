@@ -66,6 +66,9 @@ data:
         "qwen3.6-35b-a3b-local-nothink",
         # GUL-2643: Hindsight consolidation's route on the same local server.
         "hindsight-consolidation-local",
+        # GUL-2859: Hindsight mental-model refresh, same server, its own route
+        # (different timeout, no fallback - it is a background job).
+        "hindsight-refresh-local",
         # Local Ollama models formerly used by the Honcho deriver (Honcho
         # retired, GUL-355/GUL-402); kept routed for Hindsight experiments and
         # the OpenChamber agents.

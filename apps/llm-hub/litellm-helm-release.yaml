@@ -576,6 +576,29 @@ spec:
           max_input_tokens: 131072
           max_output_tokens: 8192
 
+        # GUL-2859 (2026-12-06): the Hindsight mental-model refresh lane, same
+        # box and same model as consolidation, but its own route because the two
+        # need different budgets and must not inherit each other's fallbacks.
+        # The refresh call is bigger (10.5-13.7k in, 2-2.5k out) and measures
+        # 2.6-5 min on the M1 Max; consolidation's 200 s timeout would cut it, and
+        # consolidation's fallback chain (beam-ollama, then the free pool) is a
+        # money path a background job has no business taking. So: 900 s here
+        # (worst measured local call 625 s under full contention), no retries and
+        # no fallback entry in router_settings. If the M1 Max is off, the refresh
+        # fails cleanly and retries next hour.
+      - model_name: hindsight-refresh-local
+        litellm_params:
+          model: openai/qwen3.6-35b-a3b
+          api_base: "http://192.168.1.119:1234/v1"
+          api_key: "os.environ/DUMMY_API_KEY"
+          chat_template_kwargs:
+            enable_thinking: false
+          timeout: 480
+          num_retries: 0
+        model_info:
+          max_input_tokens: 131072
+          max_output_tokens: 16384
+
         # ── FreeLLMAPI free-tier pool (GUL-184 / ADR-091) ──────────────
         # GUL-184 / ADR-091 (2026-10-26): free gpt-oss-120b pool in FreeLLMAPI
         # (GUL-182, route id `gpt-oss-120b` — a model group, not a provider).
