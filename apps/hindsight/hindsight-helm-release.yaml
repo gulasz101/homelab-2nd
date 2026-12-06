@@ -175,8 +175,10 @@ spec:
         HINDSIGHT_API_RETAIN_LLM_BASE_URL: http://litellm.llm-hub.svc.cluster.local:4000/v1
         HINDSIGHT_API_RETAIN_LLM_MODEL: deepseek-v4.1-flash-go
         # GUL-2643 (2026-12-03): consolidation leaves beam-ollama for the M1 Max:
-        # `hindsight-consolidation-local` = Qwen3.6-35B-A3B on llama.cpp
-        # llama-server, thinking off, strict json_schema enforced as a grammar.
+        # `hindsight-consolidation-local` = the local llama.cpp llama-server
+        # model (Qwen4-35B-A3B since GUL-2877, Qwen3.6 before), thinking off,
+        # strict json_schema enforced as a grammar. The route name never changed,
+        # so only the model behind it moved.
         # Replay of 18 real logged batches through Hindsight's own client:
         # 18/18 valid, 0 wrong source_fact_ids, ~490 output tokens (beam ~4.3k
         # on the same batches), 22 s each one at a time, ~6,000 batches/day at 3

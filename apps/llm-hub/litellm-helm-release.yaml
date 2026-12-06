@@ -495,24 +495,25 @@ spec:
           # attempt, then the router moves on.
           num_retries: 0
 
-        # ── Qwen3.6-35B-A3B, the only model in LM Studio on the M1 Max (GUL-1431) ──
-        # A MoE model: 35B parameters, about 3B active per token, so it is about
-        # 5x faster than the dense Saluki 27B it replaced on 2026-11-13. GGUF
-        # unsloth UD-IQ4_XS (17.7 GB) + mmproj-F16 (vision), llama.cpp engine.
-        # LM Studio loads it as identifier `qwen3.6-35b-a3b` at 128k context,
-        # 2 parallel slots, JIT auto-load OFF.
+        # ── Qwen4-35B-A3B on the M1 Max, llama.cpp (GUL-2877, was Qwen3.6) ──
+        # MoE: 35B parameters, about 3B active per token, 1M-token native context
+        # (hybrid linear + sparse attention, small KV). GGUF unsloth UD-IQ4_XS
+        # weights 20.5 GB + mmproj-F16 (vision) + MTP draft head 2.0 GB, and the
+        # 20B per-layer n-gram table (11.5 GB) read lazily off SSD — NOT wired
+        # into RAM. Engine llama.cpp b13032 (Qwen4 needs >= 2026-12-03 / v1.1.1;
+        # the Homebrew build was b9580 from June and has no qwen4 arch at all).
+        # Server: `qwen4-35b-a3b` on :1234, 64k unified KV (q8_0), 2 slots.
         # LAN IP pinned because pods cannot resolve `.local`; if the lease moves,
-        # change it here (both entries) and in karakeep-prometheus-rules.yaml.
+        # change it here (every entry) and in karakeep-prometheus-rules.yaml.
         #
-        # Measured 2026-11-13 (pending ADR saluki-local-lane-and-gpu-slot):
-        # ~53 tok/s output for one request, ~33 each for two; prompt reading
-        # ~410-500 tok/s: 30k tokens in 71 s, 60k in 120 s, 99k in 241 s.
+        # Measured 2026-12-06 (GUL-2877 tracking note): see the note for tok/s,
+        # RSS and swap. The Qwen3.6 numbers for comparison (2026-11-13): ~53 tok/s
+        # output for one request, ~33 each for two; prompt ~410-500 tok/s.
         # The MLX 4-bit build was tried first and rejected: Metal out-of-memory
         # on a 60k prompt at the default GPU limit, and a dead engine after it.
         #
         # GUL-2643 (2026-12-03): served by llama.cpp `llama-server` under launchd
-        # (host/m1max/bin/llama-chat.sh, 3 slots, unified 128k KV, vision via
-        # mmproj), no longer LM Studio. Same GGUF, same engine underneath.
+        # (host/m1max/bin/llama-chat.sh), no longer LM Studio.
         #
         # The GPU slot (host/m1max/bin/gpu-slot.sh): a local image job stops
         # llama-server (ideogram4: 20-25 min). Every request is then refused at
@@ -524,9 +525,9 @@ spec:
         # (measured 2026-12-03: "none" still thought for 109 tokens), so routes
         # that want it off send `chat_template_kwargs: {enable_thinking: false}`
         # (LiteLLM passes unknown litellm_params through in the request body).
-      - model_name: qwen3.6-35b-a3b-local
+      - model_name: qwen4-35b-a3b-local
         litellm_params:
-          model: openai/qwen3.6-35b-a3b
+          model: openai/qwen4-35b-a3b
           api_base: "http://192.168.1.119:1234/v1"
           api_key: "os.environ/DUMMY_API_KEY"
           allowed_openai_params:
@@ -534,7 +535,7 @@ spec:
           timeout: 1800
           num_retries: 0
         model_info:
-          max_input_tokens: 131072
+          max_input_tokens: 65536
           max_output_tokens: 32768
           supports_function_calling: true
           supports_vision: true
@@ -543,9 +544,9 @@ spec:
         # here when the Flint experiment ends.)
         # Karakeep sends ~1,200 tagging calls a day. No fallback on purpose:
         # image tagging needs vision, and Karakeep retries a failed job itself.
-      - model_name: qwen3.6-35b-a3b-local-nothink
+      - model_name: qwen4-35b-a3b-local-nothink
         litellm_params:
-          model: openai/qwen3.6-35b-a3b
+          model: openai/qwen4-35b-a3b
           api_base: "http://192.168.1.119:1234/v1"
           api_key: "os.environ/DUMMY_API_KEY"
           chat_template_kwargs:
@@ -555,7 +556,7 @@ spec:
           timeout: 900
           num_retries: 0
         model_info:
-          max_input_tokens: 131072
+          max_input_tokens: 65536
           max_output_tokens: 8192
           supports_vision: true
         # GUL-2643: Hindsight consolidation on the Max. Same model, thinking off
@@ -565,7 +566,7 @@ spec:
         # beam-ollama, then the free pool; never a paid route).
       - model_name: hindsight-consolidation-local
         litellm_params:
-          model: openai/qwen3.6-35b-a3b
+          model: openai/qwen4-35b-a3b
           api_base: "http://192.168.1.119:1234/v1"
           api_key: "os.environ/DUMMY_API_KEY"
           chat_template_kwargs:
@@ -573,7 +574,7 @@ spec:
           timeout: 200
           num_retries: 0
         model_info:
-          max_input_tokens: 131072
+          max_input_tokens: 65536
           max_output_tokens: 8192
 
         # GUL-2859 (2026-12-06): the Hindsight mental-model refresh lane, same
@@ -997,7 +998,7 @@ spec:
         # GUL-1431 (2026-11-12, owner ruling): local first, then the Ollama
         # subscription, then the paid DeepSeek API as the last resort. The
         # first hop fires every time a local image job holds the GPU slot.
-        - {"qwen3.6-35b-a3b-local": ["deepseek-v4.1-flash-1017-ollama", "deepseek-v4.1-flash-ollama",
+        - {"qwen4-35b-a3b-local": ["deepseek-v4.1-flash-1017-ollama", "deepseek-v4.1-flash-ollama",
             "deepseek-v4.1-flash-1017-ds"]}
         content_policy_fallbacks:
         - {"qwen3.8-flash": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-ollama"]}

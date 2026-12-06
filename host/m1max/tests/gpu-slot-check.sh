@@ -234,17 +234,45 @@ sleep 2
 
 # 16. llama-chat.sh launcher
 CHAT="$HERE/bin/llama-chat.sh"
-M="$WORK/models"; mkdir -p "$M"; : >"$M/qwen3.6-35b-a3b.gguf"; : >"$M/qwen3.6-35b-a3b.mmproj.gguf"; : >"$M/flint.gguf"
+M="$WORK/models"; mkdir -p "$M"
+# Qwen4 (GUL-2877) is a directory; the old flat Qwen3.6 layout must keep working.
+Q="$M/qwen4-35b-a3b"
+mkdir -p "$Q"
+: >"$Q/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+: >"$Q/engram.gguf_file"; : >"$Q/mtp.gguf"; : >"$Q/mmproj.gguf"
+: >"$M/qwen3.6-35b-a3b.gguf"; : >"$M/qwen3.6-35b-a3b.mmproj.gguf"; : >"$M/flint.gguf"
 rm -f "$WORK/slot/resident"
 out=$(LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" | tail -n 1)
 case "$out" in
-  *"-m $M/qwen3.6-35b-a3b.gguf -a qwen3.6-35b-a3b -c 131072 -np 3 --kv-unified"*"--port 1234 --mmproj $M/qwen3.6-35b-a3b.mmproj.gguf") pass "llama-chat runs the default qwen with its vision projector" ;;
+  *"-m $Q/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf -a qwen4-35b-a3b -c 65536 -np 2 --kv-unified"*" -ctk q8_0 -ctv q8_0 "*)
+    case "$out" in
+      *"--ple $Q/engram.gguf_file --load-mode mmap --lazy-mode on"*) : ;;
+      *) fail "llama-chat default lost the engram/lazy flags: $out";;
+    esac
+    case "$out" in
+      *"-md $Q/mtp.gguf --spec-type draft-mtp --spec-draft-n-max 2"*) : ;;
+      *) fail "llama-chat default lost the MTP draft flags: $out";;
+    esac
+    case "$out" in
+      *"--port 1234"*) : ;;
+      *) fail "llama-chat default lost the port: $out";;
+    esac
+    case "$out" in
+      *"--mmproj $Q/mmproj.gguf") pass "llama-chat runs the default qwen4 dir model with engram, MTP and vision" ;;
+      *) fail "llama-chat default vision: $out";;
+    esac ;;
   *) fail "llama-chat default args: $out" ;;
+esac
+echo "qwen3.6-35b-a3b qwen3.6 131072 3" >"$WORK/slot/resident"
+out=$(LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" | tail -n 1)
+case "$out" in
+  *"-m $M/qwen3.6-35b-a3b.gguf -a qwen3.6 -c 131072 -np 3 --kv-unified"*"--mmproj $M/qwen3.6-35b-a3b.mmproj.gguf") pass "llama-chat still runs a flat model from the resident file" ;;
+  *) fail "llama-chat flat/resident args: $out" ;;
 esac
 echo "flint flint 65536 1" >"$WORK/slot/resident"
 out=$(LLAMA_SERVER=echo LLAMA_MODELS_DIR="$M" bash "$CHAT" | tail -n 1)
 case "$out" in
-  *"-m $M/flint.gguf -a flint -c 65536 -np 1 "*) case "$out" in *mmproj*) fail "llama-chat added an mmproj flint does not have" ;; *) pass "llama-chat follows the resident file" ;; esac ;;
+  *"-m $M/flint.gguf -a flint -c 65536 -np 1 "*) case "$out" in *mmproj*|*--ple*) fail "llama-chat added flags flint does not have: $out" ;; *) pass "llama-chat follows the resident file" ;; esac ;;
   *) fail "llama-chat resident args: $out" ;;
 esac
 echo "nope nope 1 1" >"$WORK/slot/resident"

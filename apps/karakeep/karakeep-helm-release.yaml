@@ -80,7 +80,7 @@ spec:
               # experiment with the resident model (Flint), so its ~1,200 calls a day
               # no longer take the one GPU slot away from our runs and image tagging
               # stops breaking whenever a text-only model is resident. Back to
-              # qwen3.6-35b-a3b-local-nothink when the Flint experiment ends.
+              # qwen4-35b-a3b-local-nothink when the Flint experiment ends.
               # Text: DeepSeek v4.1 Flash on the Go subscription. NOT deepseek-flash-go —
               # that name is no longer served by the subscription (probed 2026-11-18,
               # Go answers "Model deepseek-flash isn't included in OpenCode Go").
