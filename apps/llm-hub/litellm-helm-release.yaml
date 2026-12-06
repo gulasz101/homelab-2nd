@@ -139,7 +139,7 @@ spec:
       # `environmentSecrets: [litellm-provider-keys]` below injects every key
       # in that Secret under its own name, so a new key needs no extraEnvVars
       # entry - only this bump, or the running pod keeps the old env.
-      litellm.provider-keys-revision: "3"
+      litellm.provider-keys-revision: "4"
 
     # Pre-call hook that normalizes the OpenCode Go session header (ADR-029).
     # LiteLLM loads a callback named in litellm_settings.callbacks by file path
@@ -735,6 +735,127 @@ spec:
           model: openai/deepseek-v4.1-flash
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
+
+      # ---------------------------------------------------------------------
+      # Google Gemini on the AI Studio key (GUL-2858 follow-up, 2026-12-06).
+      #
+      # Key: GEMINI_API_KEY in the litellm-provider-keys Secret - the same key
+      # Wojtek's own image pipeline (SR star office UI art, scripts/art in
+      # star-office-ui-fork) signs with. One key, one place, one consumer file.
+      #
+      # Surface: the OpenAI-compatible endpoint of the Gemini API, the same
+      # `openai/<id>` + api_base pattern Ollama Cloud uses, so the payload that
+      # was probed is the payload the hub forwards. Native `gemini/` was not
+      # used on purpose: it hides which upstream surface a route rides, and
+      # Open WebUI's streaming and tool calls were verified against this one.
+      #
+      # Route name = upstream id, no suffix: the id already names the vendor,
+      # and a `-gemini` suffix would read as a second provider.
+      #
+      # Every entry below answered one real chat/completions call on
+      # 2026-12-06 (content `ROUTE-OK`, finish_reason `stop`, 0.5-6.6 s).
+      # Deliberately NOT routed, all for the same reason - a chat route that
+      # cannot return chat text is a trap in the picker (GUL-2009):
+      #   * Interactions-API-only models: antigravity-preview-*, deep-research-*,
+      #     gemini-omni-* -> "This model only supports Interactions API" (400)
+      #   * image models (gemini-*-image, nano-banana-*, gemini-nano-banana-2.1):
+      #     answer 200 with an image and no text
+      #   * TTS and Lyria (audio): 400 "response modalities / unhandled audio/wav"
+      #   * gemini-2.5-pro / -flash / -flash-lite / gemini-4-argon: 404 "no longer
+      #     available to new users" on this key - they answer for nobody here
+      #   * gemini-2.5-computer-use, gemini-robotics-er-2, gemini-3.5-transcribe:
+      #     tool/protocol-locked, not chat
+      # ---------------------------------------------------------------------
+      - model_name: gemini-3-flash-preview
+        litellm_params:
+          model: openai/gemini-3-flash-preview
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.1-flash-lite
+        litellm_params:
+          model: openai/gemini-3.1-flash-lite
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.1-flash-lite-preview
+        litellm_params:
+          model: openai/gemini-3.1-flash-lite-preview
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.1-pro-preview
+        litellm_params:
+          model: openai/gemini-3.1-pro-preview
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.5-flash
+        litellm_params:
+          model: openai/gemini-3.5-flash
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.5-flash-lite
+        litellm_params:
+          model: openai/gemini-3.5-flash-lite
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.6-flash
+        litellm_params:
+          model: openai/gemini-3.6-flash
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.7-flash
+        litellm_params:
+          model: openai/gemini-3.7-flash
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-3.8-flash
+        litellm_params:
+          model: openai/gemini-3.8-flash
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-carbon
+        litellm_params:
+          model: openai/gemini-4-carbon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-hydrogen
+        litellm_params:
+          model: openai/gemini-4-hydrogen
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-4-neon
+        litellm_params:
+          model: openai/gemini-4-neon
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      # Moving aliases: they always resolve to the current flash / flash-lite /
+      # pro. Kept as routes so a pin can follow an upgrade without a rename.
+      - model_name: gemini-flash-latest
+        litellm_params:
+          model: openai/gemini-flash-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-flash-lite-latest
+        litellm_params:
+          model: openai/gemini-flash-lite-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemini-pro-latest
+        litellm_params:
+          model: openai/gemini-pro-latest
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      # Gemma on Google's own infrastructure (the -ollama twins ride Ollama
+      # Cloud). Both emit an inline `<thought>` block; that is upstream
+      # behaviour, not a hub fault.
+      - model_name: gemma-4-26b-a4b-it
+        litellm_params:
+          model: openai/gemma-4-26b-a4b-it
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
+      - model_name: gemma-4-31b-it
+        litellm_params:
+          model: openai/gemma-4-31b-it
+          api_base: "https://generativelanguage.googleapis.com/v1beta/openai"
+          api_key: "os.environ/GEMINI_API_KEY"
 
       router_settings:
         # Fallback chain for the OpenChamber runner lanes (SOU-104 fix, 2026-10-15).
