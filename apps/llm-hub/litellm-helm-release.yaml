@@ -808,6 +808,21 @@ spec:
         - {"qwen3.8-flash": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash": ["deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama"]}
+        # GUL-2863 (2026-12-06): the Morning Brew writer runs on
+        # `glm-5.3-flash-ollama` (GUL-2560, Wojtek's swap) and sat in NO chain, so
+        # ollama.com's weekly wall dropped all 49 items twice - GUL-2648 (4 Dec)
+        # and GUL-2761 (5 Dec). The 429 is the account, not one model: PR #367
+        # shows two more Ollama routes answering the same wall.
+        # Measured 2026-12-06 through https://llm.voitech.dev/v1/chat/completions
+        # with a short Polish writing prompt: glm-5.3-flash-ollama 429 "you
+        # (gulasz101) have reached your weekly usage limit"; deepseek-v4.1-flash-go
+        # 200 with sensible Polish prose. Go is the OpenCode subscription -
+        # different vendor, different weekly allowance - so it is the first hop.
+        # qwen3.8-flash and auto-freellmapi also answered 200 and are the obvious
+        # later hops if Go walls too; this entry carries one hop because that is
+        # what the ticket asked for. The writer stays the same model; on a wall it
+        # writes the edition on a smaller one instead of dying.
+        - {"glm-5.3-flash-ollama": ["deepseek-v4.1-flash-go"]}
         - {"qwen3.8-flash-go": ["deepseek-v4.1-flash-ollama"]}
         - {"hindsight-consolidation-go": ["deepseek-v4.1-flash-go", "deepseek-v4.1-flash-ollama"]}
         # GUL-2037: Hindsight retain + consolidation (and Bill's Hermes profile,
