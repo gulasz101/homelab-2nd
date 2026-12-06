@@ -108,7 +108,6 @@ data:
         # excluded - chat-completions 400s, see litellm-helm-release.yaml)
         "deepseek-v4.1-flash-go",
         "glm-5.3-flash-go",
-        "hy4-preview-go",
         "hindsight-consolidation-go",
         "qwen3.8-flash",
         "qwen3.8-flash-go",

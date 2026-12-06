@@ -76,6 +76,19 @@ GO_BARE_ROUTES = {"deepseek-v4.1-flash", "qwen3.8-flash"}
 # Derived / purpose-built Go routes that are not generated from the upstream catalogue.
 GO_DERIVED_ROUTES = {"hindsight-consolidation-go"}
 
+# Catalogue ids the plan serves and we deliberately do NOT route (GUL-2889).
+# `hy4-preview` is a preview thinking id: at the caller shape the audit probes
+# (one real question, max_tokens=1024) it spends 1024/1024 tokens on reasoning
+# and answers 200 with empty content, and it only starts emitting text after
+# ~800 thinking tokens. A route-level max_tokens is a default for requests that
+# omit one, not a floor under the caller's cap, so the trap cannot be fixed
+# from the route side. Lifetime spend logs showed 9 calls, every one of them a
+# weekly-model-sync probe, and no manifest, Hermes profile or Open WebUI list
+# named it. Hy stays routed as `hy4-flash-go` (answers at the same shape) and
+# `hy4-ollama`. Listing the id here is what stops desired_model_names() from
+# re-adding the route on the next run.
+GO_SKIP_UPSTREAM = {"hy4-preview"}
+
 # ---------------------------------------------------------------------------
 # Route audit (GUL-2009)
 # ---------------------------------------------------------------------------
@@ -397,6 +410,8 @@ def desired_model_names(ollama_ids: set[str], go_ids: set[str]) -> set[str]:
     for oid in ollama_ids:
         desired.add(map_ollama_name(oid))
     for gid in go_ids:
+        if gid in GO_SKIP_UPSTREAM:
+            continue
         desired.update(map_go_name(gid))
     desired.update(GO_BARE_ROUTES)
     desired.update(GO_DERIVED_ROUTES)
