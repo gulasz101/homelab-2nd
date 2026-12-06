@@ -64,7 +64,7 @@ spec:
           # (deepseek-v4.1-flash-go for text, glm-5.3-flash-go for images), so these
           # two routes fail when the Go subscription is exhausted, a model name is
           # dropped from it, or LiteLLM's key loses access — not when the M1 Max
-          # unloads its model. The old qwen3.6-35b-a3b-local-nothink watch (GUL-1431)
+          # unloads its model. The old qwen4-35b-a3b-local-nothink watch (GUL-1431)
           # was retired with the move off the local lane.
           expr: |
             increase(litellm_deployment_failure_responses_total{requested_model=~"deepseek-v4.1-flash-go|glm-5.3-flash-go"}[30m]) > 3

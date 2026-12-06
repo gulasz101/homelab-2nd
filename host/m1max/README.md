@@ -85,15 +85,42 @@ it while expecting the host to recover unattended: the two are mutually exclusiv
 Only because clamshell mode used to require a display. Once `disablesleep=1` is set, the plug is
 convenience, not a dependency — and it is worth pulling out once to prove it.
 
-## GPU slot: one model at a time (GUL-1431, llama.cpp since GUL-2643)
+## GPU slot: one model at a time (GUL-1431, llama.cpp since GUL-2643, Qwen4 since GUL-2877)
 
-Homebrew `llama-server` serves one model on `:1234`, by default `qwen3.6-35b-a3b` (GGUF
-UD-IQ4_XS + its `mmproj` vision projector, 131k unified KV, 3 slots, about 19.4 GB). It runs
-under launchd as `com.gulasz101.llama-chat` (`host/m1max/bin/llama-chat.sh`). Until
-2026-12-03 this was LM Studio, which ran the same llama.cpp engine underneath (GUL-2643,
-tracking note `2026-12-03-hindsight-local-llamacpp-qwen`). It carries Hindsight consolidation
+`llama-server` serves one model on `:1234`, by default `qwen4-35b-a3b` (Qwen4-35B-A3B MoE,
+GGUF `UD-IQ4_XS` weights 20.5 GB + `mmproj-F16` vision projector + `MTP` draft head 2.0 GB,
+64k unified KV quantised to q8_0, 2 slots). It runs under launchd as
+`com.gulasz101.llama-chat` (`host/m1max/bin/llama-chat.sh`). Until 2026-12-03 this was LM
+Studio, which ran the same llama.cpp engine underneath (GUL-2643, tracking note
+`2026-12-03-hindsight-local-llamacpp-qwen`). It carries Hindsight consolidation
 (`hindsight-consolidation-local`) and chat; Karakeep's tagging (`-nothink`) is temporarily on
 Go models (GUL-1864) and returns here when the Flint experiment ends.
+
+Qwen4 needs a llama.cpp from 2026-12-03 or later: the `qwen4exp` architecture landed in PR
+ggml-org/llama.cpp#33626, first released in tag `v1.1.1`. The Homebrew build on this Mac was
+`b9580` (June) and refused the file outright; there is also no Metal compiler on the box
+(command-line tools only), so `brew upgrade` + local build was not an option. The engine is
+the official prebuilt `llama-b13032-bin-macos-arm64.tar.gz` (Metal, built by upstream CI)
+unpacked to `/Users/wojciechgula/bin/llama-b13032/`, and `LLAMA_SERVER` in the launchd plist
+points at it. Keep the Homebrew one around as the fallback for the Qwen3.6 files.
+
+The 20B per-layer n-gram table ("engram") is 11.5 GB in `UD-IQ4_NL`. It is passed with `--ple`
+and read row-by-row off SSD (`--load-mode mmap --lazy-mode on`); it is **not** wired into the
+GPU budget. That is what makes a 20.5 GB quant fit at all on 32 GB, and it is why the model is
+a directory in `~/models`, not a single file:
+
+```text
+~/models/qwen4-35b-a3b/
+  Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf   weights (the -00002 shard holds only the
+                                                quant's own copy of the table; --ple replaces
+                                                it, so it is not downloaded)
+  engram.gguf_file                              --ple ... --lazy-mode on
+  mtp.gguf                                      -md ... --spec-type draft-mtp
+  mmproj.gguf                                   --mmproj (vision, Karakeep)
+```
+
+`llama-chat.sh` turns each optional file into its flags, so dropping a feature means deleting
+the file. A flat `~/models/<key>.gguf` still works — that is the Qwen3.6 layout.
 
 A local image job (ideogram4, flux2-klein) needs about 17 GB, so both at once do not fit. The
 image worker calls `~/.local/bin/gpu-slot.sh begin <engine>` before a local job (llama-server is
@@ -107,9 +134,10 @@ curl -s localhost:1234/slots | jq '.[].is_processing'
 tail ~/Library/Logs/homelab/gpu-slot.log ~/Library/Logs/homelab/llama-chat.log
 ```
 
-Models live in `~/models` as `<key>.gguf` (plus `<key>.mmproj.gguf` for vision). The GGUFs are
-hard links to the files LM Studio downloaded, so deleting LM Studio's copies frees no space
-until both names are gone.
+Models live in `~/models` as `<key>.gguf` (plus `<key>.mmproj.gguf` for vision), or as a
+`<key>/` directory when the model is more than one file (Qwen4). The Qwen3.6 GGUFs are hard
+links to the files LM Studio downloaded, so deleting LM Studio's copies frees no space until
+both names are gone.
 
 ### Thinking on and off
 
