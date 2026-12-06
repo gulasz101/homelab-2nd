@@ -667,11 +667,18 @@ spec:
           model: openai/glm-5.3-flash
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
-      - model_name: hy4-preview-go
-        litellm_params:
-          model: openai/hy4-preview
-          api_base: "https://opencode.ai/zen/go/v1"
-          api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
+      # GUL-2889 (2026-12-06): `hy4-preview-go` (openai/hy4-preview) RETIRED, not
+      # fixed. It is a preview thinking id that spends the caller's whole budget
+      # on reasoning: at the audit's caller shape it answers 200 with empty
+      # content (1024/1024 reasoning, finish_reason=length) and only starts
+      # emitting content around 800 tokens of thinking, so a 1024-token caller
+      # gets silence while a 4096-token caller gets an answer. A route-level
+      # `max_tokens` cannot repair that - it is a default applied when the
+      # request omits one, not a floor under the caller's own cap. Lifetime
+      # usage was 9 calls, every one of them a probe from weekly-model-sync, and
+      # no manifest, profile or Open WebUI list names it. The Go lane keeps
+      # `hy4-flash-go`, which answers at the same caller shape (307 completion
+      # tokens, 137 chars of content), and the GA `hy4` is `hy4-ollama`.
       - model_name: hindsight-consolidation-go
         litellm_params:
           # Hindsight consolidation route (H2-306, 2026-10-19). Purpose name with

@@ -32,6 +32,7 @@ re-probed every week and adds itself once the provider serves it.
 | `kimi-k3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
 | `kimi-k2.7-code-go` | retired | go | 2026-12-06 | 400 | HTTP 400: {"error":{"type":"server_error","message":"Model kimi-k2.7-code isn't included in OpenCode Go. See the models it includes at https |
 | `jev-1.14-go` | rejected | go | 2026-12-06 | 400 | HTTP 400: {"type":"error","error":{"type":"ModelProtocolUnsupported","message":"Model does not support this protocol."}} |
+| `hy4-preview-go` | retired | go | 2026-12-06 | 200 | 200 with empty content at the caller shape the audit probes: 1024/1024 completion tokens spent on reasoning, finish_reason=length, 0 chars o |
 | `hy4-go` | retired | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |
 | `hy4-flash-free-go` | retired | go | 2026-12-06 | 400 | HTTP 400: {"error":{"type":"server_error","message":"Model hy4-flash-free isn't included in OpenCode Go. See the models it includes at https |
 | `hy3-go` | rejected | go | 2026-12-06 | 403 | HTTP 403: {"error":{"type":"permission_error","message":"Model access is disabled. Change model access at https://opencode.ai/console/wrk_01 |

@@ -979,3 +979,27 @@ retired:
   first_seen: '2026-12-06'
   last_seen: '2026-12-06'
   count: 1
+- model_name: hy4-preview-go
+  state: retired
+  provider: go
+  upstream_id: hy4-preview
+  reason_class: hollow_at_caller_shape
+  status: 200
+  reason: "200 with empty content at the caller shape the audit probes: 1024/1024
+    completion tokens spent on reasoning, finish_reason=length, 0 chars out; it only
+    starts emitting text after ~800 thinking tokens (4096-token request answered ~22s
+    later). A route-level max_tokens is a default for requests that omit one, not
+    a floor under the caller's cap, so small-budget callers keep getting a silent
+    200 - a trap. 9 lifetime calls, all weekly-model-sync probes; no repo manifest,
+    Hermes profile or Open WebUI list named it. Retired deliberately (GUL-2889), declared
+    in GO_SKIP_UPSTREAM so the catalogue cannot re-add it. Hy stays on hy4-flash-go
+    / hy4-ollama."
+  first_seen: '2026-12-06'
+  last_seen: '2026-12-06'
+  count: 1
+  entry:
+    model_name: hy4-preview-go
+    litellm_params:
+      model: openai/hy4-preview
+      api_base: https://opencode.ai/zen/go/v1
+      api_key: os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY
