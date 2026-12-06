@@ -2,6 +2,7 @@
   "maxActiveOrders": 2,
   "maxAttempts": 3,
   "maxFixRounds": 2,
+  "maxConflictRounds": 1,
   "stageTimeoutMinutes": {"librarian": 20, "red": 90, "green": 90, "review": 60, "verify": 60, "investigate": 45},
   "idleMinutes": 15,
   "gateCiWaitMinutes": 60,

@@ -43,7 +43,7 @@ import pc  # noqa: E402
 
 SetupError = factory.SetupError
 
-STAGE_PHASES = ("librarian", "red", "green", "review", "verify", "investigate")
+STAGE_PHASES = ("librarian", "red", "green", "review", "verify", "investigate", "conflict")
 ACTIVE_PHASES = STAGE_PHASES + ("gate",)
 TERMINAL_PHASES = ("done", "closed", "stalled")
 LIVE_RUN_STATUSES = {"queued", "running", "starting"}
@@ -351,6 +351,26 @@ def gh_pr_checks(repo: str, number) -> list:
         return []
     raise SetupError("gh pr checks %s failed (exit %d): %s"
                      % (number, proc.returncode, proc.stderr.strip()[:300]))
+
+
+def gate_conflict_only(reasons: list) -> bool:
+    """True when the gate failed on nothing but a PR GitHub marks CONFLICTING (GUL-2864).
+
+    A CONFLICTING PR gets no merge ref, so the `check` workflow never starts: the gate
+    reports two reasons, "no check run named 'check'" and "PR is CONFLICTING with its
+    base". A PR with no run at all (still clean) gives the first reason alone, and that
+    is not a conflict; any third reason is another gate failure and stays a stall.
+    """
+    if not reasons:
+        return False
+    conflict = False
+    for reason in reasons:
+        text = str(reason)
+        if "CONFLICTING" in text:
+            conflict = True
+        elif not text.startswith("no check run named 'check'"):
+            return False
+    return conflict
 
 
 def check_run_state(checks: list) -> str:
@@ -876,9 +896,10 @@ class Engine:
     @staticmethod
     def rows(st: dict, stage: str, rnd: int) -> list:
         # `ladder` is the stall-ladder step: each investigation starts a fresh count of attempts.
+        # `superseded` is a stage a conflict round invalidated: it runs again from attempt 1.
         lad = st.get("ladder") or 0
         return [r for r in st.get("stages") or [] if r["stage"] == stage and r["round"] == rnd
-                and (r.get("ladder") or 0) == lad]
+                and (r.get("ladder") or 0) == lad and not r.get("superseded")]
 
     def current_row(self, st: dict, stage: str):
         rows = self.rows(st, stage, st["round"])
@@ -1074,6 +1095,9 @@ class Engine:
     # -- stage issues ---------------------------------------------------------
     def stage_agent(self, st: dict, stage: str) -> str:
         """The stage's agent; the stronger one for the one retry after a CODE-WRONG verdict."""
+        # GUL-2864: a [conflict] round is Builder work, so it runs as the green stage does.
+        if stage == "conflict":
+            stage = "green"
         if st.get("strongStage") == stage:
             strong = (self.cfg.get("strongAgents") or {}).get(stage)
             if strong:
@@ -1225,7 +1249,7 @@ class Engine:
         return None
 
     def find_open_child(self, st: dict, title: str):
-        known = {r["issueId"] for r in st.get("stages") or []}
+        known = {r.get("issueId") for r in st.get("stages") or []}
         for issue in self.api.children_of(st["companyId"], st["workOrderId"]):
             if (issue.get("title") == title and issue.get("id") not in known
                     and issue.get("status") not in ("done", "cancelled")):
@@ -1292,6 +1316,10 @@ class Engine:
             "acs": "\n".join("   - %s: %s" % (a["id"], a["text"]) for a in spec.get("acs", [])),
             "checkCommands": "\n".join("   - `%s`" % a["check"] for a in spec.get("acs", [])),
             "maxDiffLines": spec.get("maxDiffLines", 400),
+            "prNumber": (st.get("pr") or {}).get("number") or "",
+            "conflictPaths": ", ".join("`%s`" % p for p in self.conflict_paths(st)) or "none",
+            "conflictBase": self.conflict_base(st)["name"],
+            "conflictBaseSha": self.conflict_base(st)["sha"],
             "roundSuffix": "" if st["round"] == 1 else " r%d" % st["round"],
             "redSha": st.get("redSha") or "(red not committed)",
             "findingsJson": json.dumps(st.get("findings") or [], indent=1, ensure_ascii=False),
@@ -1603,6 +1631,229 @@ class Engine:
         st["round"] += 1
         self.enter(st, "green")
 
+    # -- conflict round (GUL-2864) ----------------------------------------------
+    @staticmethod
+    def conflict_record(st: dict) -> dict:
+        value = st.get("conflict")
+        return value if isinstance(value, dict) else {}
+
+    @staticmethod
+    def conflict_base(st: dict) -> dict:
+        """The base the open (or last) conflict round merged: {name, sha}."""
+        rounds = Engine.conflict_record(st).get("rounds") or []
+        last = rounds[-1] if rounds else {}
+        return {"name": str(last.get("baseName") or st.get("base") or "main"),
+                "sha": str(last.get("base") or "")}
+
+    @staticmethod
+    def conflict_paths(st: dict) -> list:
+        rounds = Engine.conflict_record(st).get("rounds") or []
+        return [str(p) for p in ((rounds[-1] if rounds else {}).get("paths") or [])]
+
+    def max_conflict_rounds(self, st: dict) -> int:
+        """`maxConflictRounds` (per repo, else global, default 1)."""
+        value = self.repo_setting(st, "maxConflictRounds")
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return 1
+
+    def frozen_test_paths(self, st: dict, paths: list) -> list:
+        """The test paths a conflict round may not resolve: every test path the spec does
+        not list in `builderTestPaths` (green may change those, GUL-2204)."""
+        try:
+            spec = self.spec(st) or {}
+        except Exception:  # noqa: BLE001 - an unreadable spec means every test path is frozen
+            spec = {}
+        builder = set(factory.builder_test_paths(spec))
+        return sorted({p for p in paths if factory.looks_like_test_path(p) and p not in builder})
+
+    @staticmethod
+    def conflicted_paths(repo: str) -> list:
+        out = git(repo, "diff", "--name-only", "--diff-filter=U", check=False)
+        return sorted({ln.strip() for ln in out.splitlines() if ln.strip()})
+
+    @staticmethod
+    def abort_merge(repo: str, head: str) -> None:
+        """Put the worktree back on the checked head: no merge in progress, no markers."""
+        if not repo or not os.path.isdir(repo):
+            return
+        if git(repo, "rev-parse", "--verify", "--quiet", "MERGE_HEAD", check=False).strip():
+            git(repo, "merge", "--abort", check=False)
+        if head:
+            git(repo, "reset", "--hard", "--quiet", head, check=False)
+
+    def conflict_round(self, st: dict) -> None:
+        """GUL-2864: the gate failed only because the PR is CONFLICTING, so GitHub never
+        built the merge ref and `check` never started. Spend one conflict round instead of
+        stalling: merge the order's own base into the worktree locally (markers left for the
+        Builder), open a `[conflict]` Builder issue, and push nothing."""
+        pr = st.get("pr") or {}
+        number = pr.get("number")
+        head = str(pr.get("head") or "")
+        wt = st.get("worktree") or ""
+        base = str(st.get("base") or "main")
+        limit = self.max_conflict_rounds(st)
+        used = int(self.conflict_record(st).get("count") or 0)
+        if limit <= 0:
+            self.stall(st, "The gate found PR #%s CONFLICTING with its base %s, and "
+                      "maxConflictRounds is %d: no conflict round may run. Merge %s into the "
+                      "branch by hand." % (number, base, limit, base))
+            return
+        if used >= limit:
+            self.stall(st, "The gate found PR #%s CONFLICTING with its base %s and the conflict "
+                      "round is spent (%d of maxConflictRounds %d used): the branch needs %s "
+                      "merged by hand." % (number, base, used, limit, base))
+            return
+        self.would("merge the base %s of PR #%s into %s for one conflict round"
+                   % (base, number, wt))
+        try:
+            git(wt, "fetch", "--quiet", "origin", base)
+            base_sha = git(wt, "rev-parse", "--verify",
+                           "refs/remotes/origin/%s^{commit}" % base).strip()
+        except SetupError as exc:
+            self.stall(st, "ENV: could not fetch the base %s of PR #%s (%s)."
+                      % (base, number, one_line(exc)))
+            return
+        merge = subprocess.run(["git", "-C", wt, "merge", "--no-ff", "--no-commit", base_sha],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        paths = self.conflicted_paths(wt)
+        if not paths:
+            self.abort_merge(wt, head)
+            self.stall(st, "The gate found PR #%s CONFLICTING, but merging its base %s into the "
+                      "worktree left no conflicted file (git exit %d: %s), so there is nothing "
+                      "for a conflict round to resolve."
+                      % (number, base, merge.returncode, one_line(merge.stderr, 200)))
+            return
+        frozen = self.frozen_test_paths(st, paths)
+        if frozen:
+            self.abort_merge(wt, head)
+            self.stall(st, "The base %s conflicts with PR #%s in %s, a frozen test path: a "
+                      "conflict round may not resolve a test-path conflict. Merge %s into the "
+                      "branch by hand." % (base, number, ", ".join(frozen), base))
+            return
+        record = st.setdefault("conflict", {"count": 0, "rounds": []})
+        record["count"] = used + 1
+        record.setdefault("rounds", []).append({"base": base_sha, "baseName": base, "at": iso(),
+                                                "head": head, "paths": paths, "issue": None})
+        self.enter(st, "conflict")
+        row = self.current_row(st, "conflict")
+        if row:
+            record["rounds"][-1]["issue"] = row.get("identifier")
+            self.save(st)
+
+    def judge_conflict(self, st: dict, row: dict) -> None:
+        """The Builder resolved the merge: judge it, push exactly one merge commit of the
+        checked head and the base, and send the order back to review."""
+        wt = st.get("worktree") or ""
+        pr = st.get("pr") or {}
+        base = self.conflict_base(st)
+        rounds = self.conflict_record(st).get("rounds") or []
+        head = str((rounds[-1] if rounds else {}).get("head") or pr.get("head") or "")
+        changed = sorted({ln.strip() for ln in
+                          git(wt, "diff", "--name-only", head, "HEAD", check=False).splitlines()
+                          if ln.strip()}) if head else []
+        markers = self.marker_paths(wt, sorted(set(changed) | set(self.conflicted_paths(wt))))
+        if markers:
+            self.refuse_conflict(st, row, head,
+                                 "The conflict round left git conflict markers in %s: resolve "
+                                 "every hunk before the round can be pushed." % ", ".join(markers))
+            return
+        edited = self.edited_frozen_tests(st, wt, head, base["sha"], changed)
+        if edited:
+            self.refuse_conflict(st, row, head,
+                                 "The conflict round changed the frozen test %s: the file that "
+                                 "proves the fix may not be edited to resolve a conflict."
+                                 % ", ".join(edited))
+            return
+        resolved = git(wt, "rev-parse", "HEAD", check=False).strip()
+        parents = git(wt, "rev-list", "--parents", "-n", "1", "HEAD", check=False).split()[1:]
+        if not head or not base["sha"] or parents != [head, base["sha"]]:
+            self.refuse_conflict(st, row, head,
+                                 "The conflict round must resolve the engine's merge in one "
+                                 "merge commit of the checked head %s and the base %s, and add "
+                                 "no commit of its own (found %s)."
+                                 % (head[:12] or "(none)", base["sha"][:12] or "(none)",
+                                    " ".join(p[:12] for p in parents) or "none"))
+            return
+        problem = self.push_conflict(st, wt, resolved)
+        if problem:
+            self.refuse_conflict(st, row, head, problem)
+            return
+        if row:
+            row.update({"result": "pass", "sha": resolved, "reasons": [],
+                        "finishedAt": iso()})
+        # The base merge moved the tree the round's review judged, so that review is
+        # superseded: the review stage runs again from attempt 1 in the same round.
+        for old in st.get("stages") or []:
+            if old.get("stage") == "review" and old["round"] == st["round"] \
+                    and (old.get("ladder") or 0) == (st.get("ladder") or 0) \
+                    and old.get("result") == "pass":
+                old["superseded"] = True
+        st["pr"] = dict(pr, head=resolved)
+        self.save(st)
+        self.enter(st, "review")
+
+    @staticmethod
+    def marker_paths(repo: str, paths: list) -> list:
+        """The paths that still carry a whole set of git conflict markers."""
+        found = []
+        for path in paths:
+            full = os.path.join(repo, path)
+            if not os.path.isfile(full):
+                continue
+            try:
+                with open(full, encoding="utf-8", errors="replace") as fh:
+                    lines = fh.read().splitlines()
+            except OSError:
+                continue
+            if (any(ln.startswith("<<<<<<<") for ln in lines)
+                    and any(ln.startswith(">>>>>>>") for ln in lines)
+                    and any(ln.rstrip() == "=======" for ln in lines)):
+                found.append(path)
+        return sorted(found)
+
+    @staticmethod
+    def blob_at(repo: str, ref: str, path: str) -> str:
+        if not ref:
+            return ""
+        return git(repo, "rev-parse", "--verify", "--quiet", "%s:%s" % (ref, path),
+                   check=False).strip()
+
+    def edited_frozen_tests(self, st: dict, wt: str, head: str, base_sha: str,
+                            changed: list) -> list:
+        """The frozen test paths whose resolution is neither the checked head's nor the
+        base's version: the base moving a test is fine, the Builder rewriting one is not."""
+        edited = []
+        for path in self.frozen_test_paths(st, changed):
+            now = self.blob_at(wt, "HEAD", path)
+            if now == self.blob_at(wt, head, path) or now == self.blob_at(wt, base_sha, path):
+                continue
+            edited.append(path)
+        return edited
+
+    def push_conflict(self, st: dict, wt: str, sha: str) -> str:
+        """Push the resolution to the order's own branch; "" on success, else a sentence."""
+        branch = st["branch"]
+        self.would("git push origin %s to %s" % (sha[:12], branch))
+        proc = subprocess.run(["git", "-C", wt, "push", "--quiet", "origin",
+                               "%s:refs/heads/%s" % (sha, branch)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0:
+            return ("The resolved merge could not be pushed to %s (%s)."
+                    % (branch, one_line(proc.stderr, 200)))
+        return ""
+
+    def refuse_conflict(self, st: dict, row: dict, head: str, sentence: str) -> None:
+        """A refused round stalls the order and leaves nothing half-merged: the worktree goes
+        back to the checked head and nothing is pushed."""
+        if self.apply:
+            if row:
+                row.update({"result": "fail", "reasons": [sentence], "commented": True,
+                            "finishedAt": iso()})
+            self.abort_merge(st.get("worktree") or "", head)
+        self.stall(st, sentence)
+
     # -- gate -------------------------------------------------------------------
     def step_gate(self, st: dict) -> None:
         pr = st.get("pr") or {}
@@ -1643,6 +1894,11 @@ class Engine:
                       "neverPaths": never_paths or factory.NEVER_PATHS_REL,
                       "ownNeverPaths": bool(never_paths)}
         if not res.ok:
+            if gate_conflict_only(res.reasons):
+                # GUL-2864: a CONFLICTING PR is not a gate failure, it is one round of
+                # Builder work. Every other refusal still stalls here.
+                self.conflict_round(st)
+                return
             self.stall(st, "The gate failed on PR #%s: %s." % (pr["number"], "; ".join(res.reasons[:3])))
             return
         note = (res.parsed or {}).get("sizeNote")
