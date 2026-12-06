@@ -127,11 +127,15 @@ Measured 2026-12-06, first start with live Hindsight traffic on it (2 slots, 64k
 | | Qwen3.6 (before) | Qwen4 (after) |
 |---|---|---|
 | `llama-server` RSS | 14.3 GiB | **23.1 GiB** (weights + MTP + mmproj + KV; the 11.5 GB engram is *not* in it) |
-| swap in use | 3.9-4.8 GB of 5.1 GB | **1.7 GB of 3.1 GB** |
+| swap in use | 3.9-4.8 GB of 5.1 GB | 1.7 GB right after start, **4.2 GB of 5.1 GB** once a Hindsight backlog loads both slots |
 | wired down | 22.4 GiB | 25.3 GiB |
-| prefill | ~410-500 tok/s | **420-560 tok/s** (9k-token prompt) |
-| decode | ~53 tok/s solo | **24 tok/s** while another slot was generating (not measured solo) |
-| memory free | 9-11 % | 9 % |
+| prefill | ~410-500 tok/s | **420-560 tok/s** (9k-token prompt); ~31 tok/s when queueing behind a busy slot |
+| decode | ~53 tok/s solo | **24 tok/s** while a second slot was generating (not measured solo) |
+| memory free | 9-11 % | 7-9 % |
+
+Read the swap row as the real verdict: the bigger model fits, but this box was already at its
+ceiling and it still is. If a future change needs headroom, step down to `UD-Q3_K_XL` (19.4 GB)
+or drop to one slot — do not raise `iogpu.wired_limit_mb`.
 
 The engram being absent from RSS is the proof that `--lazy-mode on` does what the model card
 claims: 34.9 GB of files on disk, 23.1 GiB resident. `llama-server` prints nothing about `--ple`
