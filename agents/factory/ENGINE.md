@@ -38,6 +38,7 @@ Rules:
   "maxAttempts": 3,
   "maxFixRounds": 2,
   "maxConflictRounds": 1,
+  "redRepeats": 2,
   "stageTimeoutMinutes": {"librarian": 20, "red": 90, "green": 90, "review": 60, "verify": 60, "investigate": 45},
   "idleMinutes": 15,
   "gateCiWaitMinutes": 60,
@@ -276,7 +277,7 @@ no comment, no notes. `autoPickup: false` reads no issue list at all.
 | Stage | Check | On pass |
 |---|---|---|
 | librarian | the issue's `docs-ready` document has one fenced json list with a row for every inventory library | store `docsReady`, write the work-order `docs-ready` doc, go to red |
-| red | `factory.py check-red --repo <wt> --base <baseSha> --spec <specFile>` | `factory.py commit --repo <wt> --stage red --issue GUL-N`; `redSha`; go to green |
+| red | `factory.py check-red --repo <wt> --base <baseSha> --spec <specFile> --repeats <redRepeats>` | `factory.py commit --repo <wt> --stage red --issue GUL-N`; `redSha`; go to green |
 | green | `factory.py check-green --repo <wt> --red <redSha> --spec <specFile>` | `commit --stage green`; round 1: `open-pr --repo <wt> --issue GUL-N --title "factory(GUL-N): <title>"` (draft), record `pr`; later rounds: `push`, record `pr.head`; go to review |
 | review | the issue's `findings` document → temp file → `check-findings --repo <wt> --base <baseSha> --findings <file>` | store `findings`. Empty list → gate. Else → verify |
 | verify | the issue's `verdicts` document → `check-verdicts --findings <f> --verdicts <v>` | `blockingConfirmed` empty → gate. Else: round + 1 (≤ `maxFixRounds` + 1) and go to green with the findings block; over the limit → stalled |
@@ -286,6 +287,12 @@ no comment, no notes. `autoPickup: false` reads no issue list at all.
 The librarian **never** stops an order: an invalid or missing `docs-ready` document, a timeout or a
 failed attempt each pass with rows `{"indexed": false, "note": "no docs: <reason>"}`. It gets one
 attempt.
+
+`redRepeats` (default 2) is how many times `check-red` runs each unique AC check. A check passes red
+only when **every** run reports FAIL; a run that reports PASS makes the red stage fail with a
+`flaky` reason that names that run, because a check that fails once and then passes proves nothing
+about the tree. `check-red` takes the count as `--repeats N`; the engine passes `redRepeats` and
+`factory.py` itself defaults to 2 when the flag is absent.
 
 The gate has no agent. A failed gate is a stall at once (re-running the same check on the same head
 gives the same answer) — except the one failure the engine can spend work on: a PR GitHub marks
