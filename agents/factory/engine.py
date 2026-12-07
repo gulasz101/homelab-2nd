@@ -1530,8 +1530,14 @@ class Engine:
 
     def judge_red(self, st: dict, row: dict) -> None:
         self.would("judge %s: factory.py check-red" % row["identifier"])
+        # GUL-2930: every AC check runs `redRepeats` times; check-red passes red only
+        # when all runs FAIL, so one flaky FAIL cannot pass it.
+        try:
+            repeats = max(1, int(self.cfg.get("redRepeats", 2)))
+        except (TypeError, ValueError):
+            repeats = 2
         res = run_factory(["check-red", "--repo", st["worktree"], "--base", st["baseSha"],
-                           "--spec", st["specFile"]]).require_json()
+                           "--spec", st["specFile"], "--repeats", str(repeats)]).require_json()
         if not res.ok:
             self.fail_attempt(st, row, "fail", res.reasons, res.line, res.tail, res.fails)
             return

@@ -569,46 +569,85 @@ def group_acs(spec: dict) -> dict:
     return groups
 
 
-def run_ac_checks(repo: str, spec: dict, expect: str):
-    """Run every unique check command once. expect is 'PASS' or 'FAIL'.
+def run_ac_checks(repo: str, spec: dict, expect: str, repeats: int = 1):
+    """Run every unique check command `repeats` times. expect is 'PASS' or 'FAIL'.
+    A red check only passes red when every run reported FAIL: one FAIL then a PASS
+    proves nothing about the tree (GUL-2930).
     Returns (violations, setup_errors)."""
     violations: list = []
     setup: list = []
+    repeats = max(1, int(repeats))
     for cmd, ac_ids in group_acs(spec).items():
-        proc = subprocess.run(["bash", "-c", cmd], cwd=repo,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        sys.stderr.write(proc.stderr)
-        rc = proc.returncode
-        if rc not in (0, 1):
-            setup.append("setup error: check %r exited %d (protocol allows 0 or 1)" % (cmd, rc))
+        runs: list = []  # (run_no, reported) for every completed run
+        broken = False
+        for run_no in range(1, repeats + 1):
+            where = " (run %d of %d)" % (run_no, repeats) if repeats > 1 else ""
+            proc = subprocess.run(["bash", "-c", cmd], cwd=repo,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            sys.stderr.write(proc.stderr)
+            rc = proc.returncode
+            if rc not in (0, 1):
+                setup.append("setup error: check %r exited %d (protocol allows 0 or 1)%s"
+                             % (cmd, rc, where))
+                broken = True
+                break
+            reported: dict = {}
+            run_setup = False
+            for line in proc.stdout.splitlines():
+                m = _AC_LINE.match(line.strip())
+                if not m:
+                    continue
+                aid, status = m.group(1), m.group(2)
+                if aid in ac_ids:
+                    if aid in reported and reported[aid] != status:
+                        setup.append("setup error: check %r reports %s twice with different status%s"
+                                     % (cmd, aid, where))
+                        run_setup = True
+                    reported[aid] = status
+                else:
+                    setup.append("setup error: check %r reports %s, which it does not cover%s"
+                                 % (cmd, aid, where))
+                    run_setup = True
+            for aid in ac_ids:
+                if aid not in reported:
+                    setup.append("setup error: no AC line for %s from check %r%s"
+                                 % (aid, cmd, where))
+                    run_setup = True
+            fails = [a for a in ac_ids if reported.get(a) == "FAIL"]
+            if rc == 0 and fails:
+                setup.append("setup error: check %r exited 0 but reports FAIL (%s)%s"
+                             % (cmd, ",".join(fails), where))
+                run_setup = True
+            if rc == 1 and not fails:
+                setup.append("setup error: check %r exited 1 but no covered AC reports FAIL%s"
+                             % (cmd, where))
+                run_setup = True
+            runs.append((run_no, reported))
+            if run_setup:
+                broken = True
+                break
+        if broken:
             continue
-        reported: dict = {}
-        for line in proc.stdout.splitlines():
-            m = _AC_LINE.match(line.strip())
-            if not m:
-                continue
-            aid, status = m.group(1), m.group(2)
-            if aid in ac_ids:
-                if aid in reported and reported[aid] != status:
-                    setup.append("setup error: check %r reports %s twice with different status" % (cmd, aid))
-                reported[aid] = status
-            else:
-                setup.append("setup error: check %r reports %s, which it does not cover" % (cmd, aid))
         for aid in ac_ids:
-            if aid not in reported:
-                setup.append("setup error: no AC line for %s from check %r" % (aid, cmd))
-        fails = [a for a in ac_ids if reported.get(a) == "FAIL"]
-        passes = [a for a in ac_ids if reported.get(a) == "PASS"]
-        if rc == 0 and fails:
-            setup.append("setup error: check %r exited 0 but reports FAIL (%s)" % (cmd, ",".join(fails)))
-        if rc == 1 and not fails:
-            setup.append("setup error: check %r exited 1 but no covered AC reports FAIL" % cmd)
-        if expect == "FAIL":
-            for aid in passes:
-                violations.append("%s reported PASS during red" % aid)
-        else:
-            for aid in fails:
-                violations.append("%s reported FAIL: %s" % (aid, cmd))
+            seq = [reported.get(aid) for _, reported in runs]
+            if expect == "FAIL":
+                for i, status in enumerate(seq):
+                    if status != "PASS":
+                        continue
+                    run_no = runs[i][0]
+                    shown = " (run %d of %d)" % (run_no, repeats) if repeats > 1 else ""
+                    if "FAIL" in seq[:i]:
+                        violations.append(
+                            "%s reported FAIL then PASS during red%s: the check is flaky, "
+                            "and a flaky check cannot pass red (it must FAIL on every run)"
+                            % (aid, shown))
+                    else:
+                        violations.append("%s reported PASS during red%s" % (aid, shown))
+            else:
+                for i, status in enumerate(seq):
+                    if status == "FAIL":
+                        shown = " (run %d of %d)" % (runs[i][0], repeats) if repeats > 1 else ""
+                        violations.append("%s reported FAIL: %s%s" % (aid, cmd, shown))
     return violations, setup
 
 
@@ -887,7 +926,11 @@ def cmd_check_red(args) -> int:
             reasons.append("test path outside allowedPaths: %s" % path)
     if not touched:
         reasons.append("nothing changed: red requires failing tests")
-    violations, setup = run_ac_checks(args.repo, spec, "FAIL")
+    if args.repeats < 1:
+        emit(False, "check-red", ["setup error: --repeats must be at least 1 (got %d)"
+                                  % args.repeats])
+        return 2
+    violations, setup = run_ac_checks(args.repo, spec, "FAIL", args.repeats)
     reasons.extend(violations)
     if setup:
         emit(False, "check-red", reasons + setup)
@@ -1489,6 +1532,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--repo", required=True)
     s.add_argument("--base", required=True)
     s.add_argument("--spec", required=True)
+    # GUL-2930: every unique check runs this many times; red passes only when all
+    # runs report FAIL, so one flaky FAIL cannot pass red.
+    s.add_argument("--repeats", type=int, default=2)
     s.set_defaults(fn=cmd_check_red)
 
     s = sub.add_parser("check-green")
