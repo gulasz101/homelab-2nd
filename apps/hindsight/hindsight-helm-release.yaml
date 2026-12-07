@@ -313,7 +313,22 @@ spec:
         # a deep queue does not turn into a permanently stale mental model and a
         # genuinely stuck call still gives up.
         HINDSIGHT_API_MENTAL_MODEL_REFRESH_LLM_TIMEOUT: "960"
-        HINDSIGHT_API_REFLECT_WALL_TIMEOUT: "600"
+        # GUL-2859 live canary (2026-12-07): the engine budgets its reflect loop
+        # to 100,000 tokens by default, while the local lane's llama-server has
+        # 65,536. Real refreshes died on
+        # `400 ContextWindowExceededError ... request (70428 tokens) exceeds the
+        # available context size (65536 tokens)` - the hub forwards it because
+        # the route declares a big context, and the server is the thing that
+        # says no. 45,000 keeps every tool call and every synthesis chunk under
+        # the server limit with room to answer. Measured live: calls that used
+        # to fail at 70k now land at 26-38k input and succeed.
+        HINDSIGHT_API_REFLECT_MAX_CONTEXT_TOKENS: "45000"
+        # GUL-2859: the same canary then died on the 600 s wall clock, not on
+        # the model: one refresh = several tool calls at up to 120 s each plus
+        # two synthesis chunks at ~236 s on a box that consolidation also uses.
+        # 30 min is the honest bound for the local lane; the per-call timeout
+        # above (960 s) still catches a genuinely wedged request.
+        HINDSIGHT_API_REFLECT_WALL_TIMEOUT: "1800"
         # GUL-97 (2026-10-22): outer budget for ONE consolidation LLM call.
         # LiteLLM gives MiniMax 120 s and then falls back to DeepSeek on the
         # Go plan (apps/llm-hub/litellm-helm-release.yaml, route

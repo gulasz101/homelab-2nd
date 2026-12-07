@@ -594,10 +594,19 @@ spec:
           api_key: "os.environ/DUMMY_API_KEY"
           chat_template_kwargs:
             enable_thinking: false
-          timeout: 480
+          # GUL-2859 canary (2026-12-07): 480 s killed real refreshes on a
+          # contended box (one synthesis chunk measured 236 s alone). 900 s
+          # sits just under the engine's own 960 s so a genuinely wedged call
+          # gives up cleanly instead of being cut off by the client.
+          timeout: 900
           num_retries: 0
         model_info:
-          max_input_tokens: 131072
+          # GUL-2859: this is the llama-server's real --ctx-size, not a wish.
+          # It used to say 131072, so the hub happily forwarded a 70k request
+          # that the server then rejected with ContextWindowExceededError.
+          # The engine now budgets the refresh to 45k (hindsight-helm-release),
+          # so 65536 is both true and sufficient.
+          max_input_tokens: 65536
           max_output_tokens: 16384
 
         # ── FreeLLMAPI free-tier pool (GUL-184 / ADR-091) ──────────────
