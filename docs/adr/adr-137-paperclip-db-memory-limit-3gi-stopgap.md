@@ -1,4 +1,4 @@
-# ADR-137: paperclip-db gets a 3Gi memory limit as a stopgap, until the query that grows is found
+# ADR-137: heartbeat_runs ANALYZE was OOMKilling paperclip-db — 3Gi limit plus statistics target 0
 
 - **Status**: Accepted
 - **Date**: 2026-12-09 (cause found and the fix measured the same evening)
@@ -57,6 +57,10 @@ ALTER STATISTICS public.heartbeat_runs_native_response_selection_stats SET STATI
 
 The 3Gi limit stays as headroom; with the spike gone the pod idles at about 1.9 GiB and the spike
 that used to kill it is 23 MiB.
+
+The statement was run by hand on the live database (2026-12-09 23:44 CET). Flux cannot manage a
+per-column statistic target: CNPG has no migration hook and the `Cluster` manifest has no field for
+it. This ADR plus its index row is PR #383, documentation only.
 
 What is lost: the planner no longer has expression statistics for
 `jsonb_typeof(result_json #> '{presentationDecision,commentId}')`, so plans that used it get worse
