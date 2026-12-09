@@ -48,9 +48,11 @@ spec:
   # page loads stalled on bursty queries (2026-10-25). Memory stays capped.
   # 1Gi -> 2Gi (2026-11-08): working set sat at 1005-1019 MiB and the postgres container was
   # OOMKilled six times in three days; each kill crashed Paperclip on the Air (502 via Cloudflare).
+  # 2Gi -> 3Gi (2026-12-09, ADR-137): five more OOMKills in one evening; one backend grew to
+  # 1.1-1.3 GB on top of a ~970 MiB idle baseline. Stopgap until the query that grows is found.
   resources:
     requests:
       memory: "1Gi"
       cpu: "250m"
     limits:
-      memory: "2Gi"
+      memory: "3Gi"
