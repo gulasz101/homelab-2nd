@@ -1913,11 +1913,15 @@ class Engine:
         st["gate"]["autoMerge"] = {"merged": merged, "why": why}
         if merged:
             comment = "PR %s passed the gate, and the factory merged it (squash). %s" % (link, why)
+        elif st.get("mergeHold"):
+            # GUL-3042: the spec moved or a spec-gate card is pending. The one comment is
+            # the hold itself, and it never tells the owner to merge on GitHub.
+            comment = why
         else:
             comment = "PR %s passed the gate: merge it on GitHub. Not merged by the factory: %s" % (link, why)
-        if note:
+        if note and not st.get("mergeHold"):
             comment = note + "\n\n" + comment
-        if self.fallback_note(st):
+        if self.fallback_note(st) and not st.get("mergeHold"):
             comment = comment + "\n\n" + self.fallback_note(st) + "."
         self.api.patch_issue(st["workOrderId"], {"status": "in_review", "comment": comment})
         st["phase"] = "awaiting_merge"
@@ -1952,6 +1956,48 @@ class Engine:
         env.pop("GITHUB_TOKEN", None)
         return env, ""
 
+    def merge_hold(self, st: dict) -> str:
+        """The sentence that holds a merge, or "" when the frozen spec still matches.
+
+        The gate (and the catch-up merge after it) ran on the spec revision the order
+        froze on at start. A person can save a new `spec` revision — or open a
+        `spec-gate:` card — after that, and then the merge no longer matches what was
+        checked (GUL-2984). So the merge re-reads the issue right before `gh pr merge`:
+        another revision, or a card still waiting for a person, holds it with one
+        sentence naming both revisions and the card.
+        """
+        wid = st.get("workOrderId")
+        read_document = getattr(self.api, "document", None)
+        read_cards = getattr(self.api, "interactions", None)
+        if not wid or not callable(read_document) or not callable(read_cards):
+            return ""  # an API stub with no such read cannot move the spec: nothing to hold
+        frozen = str(st.get("specRevisionId") or "")
+        try:
+            doc = unwrap(read_document(wid, "spec"), "document")
+            cards = spec_gate_cards(read_cards(wid))
+        except Exception as exc:  # noqa: BLE001 - an unreadable issue never merges
+            return one_line("Merge held: the issue could not be re-read before the merge (%s), so "
+                            "the frozen spec revision %s is not confirmed."
+                            % (one_line(str(exc), 160), frozen or "unknown"), 900)
+        current = ""
+        if isinstance(doc, dict):
+            current = str(doc.get("latestRevisionId") or doc.get("revisionId") or "")
+        moved = bool(current) and bool(frozen) and current != frozen
+        pending = [it for it in cards if spec_gate_pending(it)]
+        if not moved and not pending:
+            return ""
+        why = []
+        if moved:
+            why.append("the issue's `spec` document is at revision %s, not the frozen "
+                       "`specRevisionId` %s this work order checked" % (current, frozen))
+        if pending:
+            why.append("the spec-gate card %s is still pending" % ", ".join(
+                "%s (`%s`)" % (it.get("id"), it.get("idempotencyKey")) for it in pending[:3]))
+        pr = st.get("pr") or {}
+        return one_line("Merge held: %s. The factory did not merge PR %s: it re-read the spec before "
+                        "merging and stops here until a person settles that."
+                        % ("; ".join(why), pr.get("url") or "#%s" % pr.get("number")), 1400)
+
     def auto_merge(self, st: dict, safety: list, note):
         """Merge the PR as the GitHub App when nothing SAFETY is touched.
 
@@ -1959,6 +2005,14 @@ class Engine:
         never a stall: the order already passed every check.
         """
         pr = st["pr"]
+        # GUL-3042: the last thing before the merge is the spec re-read, whatever the
+        # caller computed earlier. A held merge leaves the reason on the state so the
+        # caller comments once and never claims a merge on GitHub.
+        hold = self.merge_hold(st)
+        if hold:
+            st["mergeHold"] = {"why": hold, "at": iso()}
+            return False, hold
+        st.pop("mergeHold", None)
         # GUL-2238: name the key that blocked the merge, so the owner's comment says
         # which of the three it was (the repo's autoMerge, the missing list, the global).
         if self.repo_cfg(st).get("autoMerge") is False:
@@ -2010,6 +2064,19 @@ class Engine:
         cu = st.setdefault("catchUp", {"count": 0})
         if cu.get("gaveUp"):
             return
+        # GUL-3042/GUL-2984: re-read the spec before touching the branch at all. A moved
+        # revision or a pending `spec-gate:` card holds the merge; the hold is commented
+        # once and the next tick stays silent about the same reason.
+        hold = self.merge_hold(st)
+        if hold:
+            if (st.get("mergeHold") or {}).get("why") != hold:
+                st["mergeHold"] = {"why": hold, "at": iso()}
+                self.api.patch_issue(st["workOrderId"], {"comment": hold})
+                self.save(st)
+                self.note("held", "merge")
+            return
+        if st.pop("mergeHold", None):
+            self.save(st)
         number, repo = pr.get("number"), st["repo"]
         live_head = str(view.get("headRefOid") or "")
         pending = cu.get("pending")
@@ -2944,6 +3011,17 @@ def spec_gate_cards(interactions: list) -> list:
     return [it for it in (interactions or [])
             if it.get("kind") == "request_confirmation"
             and str(it.get("idempotencyKey") or "").startswith(SPEC_GATE_PREFIX)]
+
+
+def spec_gate_pending(it: dict) -> bool:
+    """True while a spec-gate card still waits for a person: the merge is held (GUL-3042).
+
+    A card that a person accepted, or that Paperclip expired (a stale target), carries a
+    result and a resolver, so it no longer holds anything."""
+    status = str(it.get("status") or "").lower()
+    if status:
+        return status == "pending"
+    return not (it.get("result") or it.get("resolvedByUserId") or it.get("resolvedByAgentId"))
 
 
 def spec_gate_targets(it: dict, revision_id: str) -> bool:

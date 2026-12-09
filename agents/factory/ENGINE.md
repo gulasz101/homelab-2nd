@@ -410,7 +410,10 @@ all of these hold, else the owner merges and the comment names the first that fa
 never-path list (`neverPaths` in its `engine.json` entry — a gate run on the shipped list does not
 count, GUL-2254, so a repo with no `neverPaths` is never auto-merged);
 `safety` is empty; `pr.head` is recorded; the tick runs with
-`--apply`; the App token works. Then, as the App: `gh pr comment` with the self-approvals (every
+`--apply`; the App token works; and, right before `gh pr merge`, the merge re-reads the issue: the
+`spec` document is still at the order's frozen `specRevisionId` and no `spec-gate:` card on the issue
+is pending (a moved revision or a waiting card holds the merge with one comment naming both revisions
+and the card, and no instruction to merge — GUL-3042, the GUL-2984 shape). Then, as the App: `gh pr comment` with the self-approvals (every
 passed stage row, every investigation verdict, the finding counts, the gate, the size note), then
 `gh pr merge <n> --squash --match-head-commit <pr.head>`, so GitHub merges exactly the commit the stages
 checked or nothing. The ruleset on `main` stays the second line: the App is not on its bypass list, and
