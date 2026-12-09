@@ -1,8 +1,8 @@
 # ADR-137: paperclip-db gets a 3Gi memory limit as a stopgap, until the query that grows is found
 
 - **Status**: Accepted
-- **Date**: 2026-12-09 (cause found the same evening; the follow-up decision is open)
-- **Related**: PR #176 (limit 1Gi → 2Gi, 2026-11-08), ADR-074 (Paperclip on the M1 Air), ADR-093 (host work stays with Ops), PR #381 (this limit change)
+- **Date**: 2026-12-09 (cause found and the fix measured the same evening)
+- **Related**: PR #176 (limit 1Gi → 2Gi, 2026-11-08), ADR-074 (Paperclip on the M1 Air), ADR-093 (host work stays with Ops), PR #381 (this limit change), GUL-3074
 
 ## Context
 
@@ -25,12 +25,50 @@ Measured on the pod:
 The largest single field in the database is 4.1 MB (`heartbeat_runs.result_json`), so no one row
 explains the kill.
 
+## Solution measured 2026-12-09 23:38–23:44 CET: statistics target 0, not 10
+
+Measured on the live database, one statement at a time, with a 0.5 s read-only sampler inside the
+container that follows the `ANALYZE` backend's `RssAnon`. Each case: `ALTER STATISTICS
+public.heartbeat_runs_native_response_selection_stats SET STATISTICS <n>`, then one manual
+`ANALYZE public.heartbeat_runs` (guarded: the `ANALYZE` backend is terminated if pod memory passes
+2,900 MiB).
+
+| Statistic target | Peak `ANALYZE` backend | Pod total | Result |
+|---|---|---|---|
+| default (100) | 1,230–1,244 MB (5 runs) | 2,872 MiB | pod killed at 2Gi |
+| 10 | 1,244–1,245 MB (2 runs) | 2,821 MiB | no reduction at all |
+| **0** | **23 MiB** | 1,939 MiB | spike gone |
+
+A target of 10 is useless because the sample is already every row: 300 × 10 = 3,000 is above 7,057
+in the same way 300 × 100 = 30,000 is. A target of **0** does not shrink the sample, it stops the
+statistic being built, so the expression is never evaluated over the table and the 1.2 GB never
+happens. The `ANALYZE` itself still runs, still refreshes column statistics, and finished in seconds.
+
 ## Decision
 
-Raise the `postgres` container memory limit from `2Gi` to `3Gi`. The request stays at `1Gi`, and
-`shared_buffers` stays at `256MB`.
+Raise the `postgres` container memory limit from `2Gi` to `3Gi` (PR #381). The request stays at `1Gi`,
+and `shared_buffers` stays at `256MB`.
 
-This is a stopgap, not the fix. The real fix is stopping the statement below from needing 1.2 GB.
+Set the expression statistic's target to 0 on the live database:
+
+```sql
+ALTER STATISTICS public.heartbeat_runs_native_response_selection_stats SET STATISTICS 0;
+```
+
+The 3Gi limit stays as headroom; with the spike gone the pod idles at about 1.9 GiB and the spike
+that used to kill it is 23 MiB.
+
+What is lost: the planner no longer has expression statistics for
+`jsonb_typeof(result_json #> '{presentationDecision,commentId}')`, so plans that used it get worse
+row estimates. Nothing reads this statistic for correctness. If a query in Paperclip plan-regresses,
+the alternative is `ALTER TABLE public.heartbeat_runs SET (autovacuum_analyze_scale_factor = 5)`,
+which keeps the statistic and makes `ANALYZE` rare (~35,000 changed rows instead of ~1,410) instead of
+cheap.
+
+This is a hand-run statement Flux cannot own: the statistic is created by Paperclip's migration, and a
+`Job` replaying it on every reconcile would be worse than the problem. A database rebuilt from
+migrations comes back with the default target and needs the statement again — recorded here and in
+the tracking note for that reason.
 
 ## Cause found the same evening (22:40–22:58 CET)
 
@@ -52,14 +90,16 @@ What makes it that large:
    `CREATE STATISTICS heartbeat_runs_native_response_selection_stats ON jsonb_typeof(result_json #> '{presentationDecision,commentId}') FROM heartbeat_runs`.
 2. To build that statistic, `ANALYZE` evaluates the expression on each sampled row, which reads the
    whole `result_json` value.
-3. `result_json` averages 42,538 bytes. At the default statistics target of 100, `ANALYZE` samples
-   300 rows per target unit, so 30,000 rows: 30,000 × 42,538 bytes is 1,217 MB. The measured peak
-   was 1,230 to 1,244 MB.
+3. `result_json` averages 42,527 bytes over 7,057 rows (639 MB total with TOAST), and the statistic
+   is what needs the memory. **The arithmetic first written here — 300 × 100 target units = 30,000
+   rows × 42,538 bytes = 1,217 MB, "matching" the peak — was a coincidence and is wrong:** the table
+   holds 7,057 rows, so no sample of it can reach 30,000. The measured 1.2 GB is about four times the
+   detoasted sampled payload, which fits copies plus sort overhead, but the memory context was never
+   inspected, so the multiplier is unexplained.
 
-The memory context that holds those values was not inspected; the match is between the arithmetic
-and the measured size. Whether the five kills before 22:03 came from the same statement is an
-inference: the first kill (17:14) came after the upgrade that afternoon and the kernel recorded the
-same backend sizes.
+The memory context that holds those values was not inspected. Whether the five kills before 22:03 came
+from the same statement is an inference: the first kill (17:14) came after the upgrade that afternoon
+and the kernel recorded the same backend sizes.
 
 Why it repeats so often: autovacuum runs `ANALYZE` on this table after about 755 changed rows (10% of
 7,054 plus 50), and a run in progress updates its `heartbeat_runs` rows faster than that.
@@ -79,7 +119,9 @@ Negative:
   1 GB. If the database really uses its new limit, the node has about 2 GB left. There is no swap.
 - One instance with `primaryUpdateMethod: switchover`: applying the new limit restarted Postgres, which
   was about three and a half minutes of "not ready" for Paperclip.
-- Every long run still pays about 40 seconds of `ANALYZE` that reads 1.2 GB.
+- Every long run still pays about 40 seconds of `ANALYZE` that read 1.2 GB. **With the target at 0 the
+  spike is 23 MiB and the wall time is seconds**; the cost that remains is the ordinary `ANALYZE` of a
+  639 MB table, which is not visible in the pod memory readings.
 
 ## Alternatives considered
 
@@ -90,20 +132,26 @@ Negative:
 - **Lower Postgres memory use per backend (`work_mem`, `shared_buffers`).** `work_mem` is already the
   4MB default. The growing backend is an autovacuum worker, not a query using `work_mem`.
 - **Move the database to `loki`.** A node move is a replica plus switchover and a separate decision.
+- **Statistics target 10.** Measured: no effect (1,244 MB). The plan in the first draft of this ADR.
+- **Drop the statistic.** Would also work and is the same loss as target 0, but it edits a schema
+  object Paperclip's migrations own, so a later migration could fail on it. Target 0 keeps the object.
 
-## Open decision: how to stop the ANALYZE needing 1.2 GB
+## Decision history: how to stop the ANALYZE needing 1.2 GB
 
-Not decided on 2026-12-09. Options:
+Settled on 2026-12-09 by measurement, not by argument: statistics target 0 (see the measurement
+section above). Earlier draft options, kept for the record:
 
-1. Lower the statistics target of that one statistic with `ALTER STATISTICS ... SET STATISTICS`.
-   At a target of 10 it would sample 3,000 rows, about 120 MB. A statement on the live database that
-   Flux cannot manage, and a later Paperclip migration may replace the statistic.
-2. Drop the statistic. Loses what the Paperclip planner gains from it.
-3. Report it upstream: the expression reads a column that averages 42 KB on every sampled row.
+1. Lower the statistics target of that one statistic. Tried at 10: no reduction.
+2. Drop the statistic. Loses what the Paperclip planner gains from it, and takes ownership of an
+   object the migrations own.
+3. Report it upstream: the expression reads a column that averages 42 KB on every sampled row, and
+   the statistic is worth little next to what building it costs. This is still the real fix.
 
 ## When to revisit
 
-- The statistic is changed or removed, or a newer Paperclip release changes it: then lower the limit
-  back to what the database needs.
+- Paperclip writes the statistic's target back (a migration creating it again) or drops it: re-apply
+  the statement and check the first `ANALYZE` with the sampler.
+- A Paperclip query plan-regresses around `presentationDecision` and the estimate is the cause: switch
+  to `autovacuum_analyze_scale_factor = 5` and restore the target.
 - The pod is OOMKilled again at 3Gi.
 - `mimir` has under 1.5 GB available with the pod running.
