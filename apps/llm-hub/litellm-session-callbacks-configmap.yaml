@@ -63,6 +63,21 @@ data:
     # MissingSessionID.
     OPENCODE_GO_UNSUFFIXED = {"deepseek-v4.1-flash", "qwen3.8-flash"}
 
+    # GUL-3089: routes that are NOT served by OpenCode Go but whose router
+    # fallback chain HOPS INTO it. The stamp is resolved once per request, from
+    # the ENTRY model, and it rides every later hop, so an unstamped entry that
+    # falls back to a Go route reaches the gateway without the header and can
+    # only answer 400 "Request is missing x-opencode-session" (GUL-2863,
+    # measured; the rule is per EDGE, see GUL-2895). Listing the entry here is
+    # the only way to make that edge legal.
+    #
+    # `glm-5.4-ollama` -> `deepseek-v4.1-flash-go` (litellm-helm-release.yaml,
+    # router_settings.fallbacks) is such an edge: the Ollama account wall killed
+    # every Claude Code / Reviewer run on 10 Dec. Stamping costs the primary
+    # route nothing - ollama.com ignores the extra header (verified 2026-12-10:
+    # a direct glm-5.4 request carrying x-opencode-session answered 200).
+    OPENCODE_GO_HOPPERS = {"glm-5.4-ollama"}
+
     # Explicit LiteLLM session headers (LiteLLM's own resolution order).
     EXPLICIT_SESSION_HEADERS = ("x-litellm-trace-id", "x-litellm-session-id")
     # Generic vendor session header, e.g. x-claude-code-session-id.
@@ -75,7 +90,11 @@ data:
 
     def _is_opencode_go_model(model: str) -> bool:
         m = (model or "").strip().lower()
-        return m.endswith("-go") or m in OPENCODE_GO_UNSUFFIXED
+        return (
+            m.endswith("-go")
+            or m in OPENCODE_GO_UNSUFFIXED
+            or m in OPENCODE_GO_HOPPERS
+        )
 
 
     def _get_header(headers: Optional[Dict[str, Any]], name: str) -> Optional[str]:
