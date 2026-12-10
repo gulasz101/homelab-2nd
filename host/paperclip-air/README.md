@@ -23,6 +23,7 @@ host/paperclip-air/
 │   ├── homelab-find-agent.sh              # locate the LaunchAgent a service used to run under
 │   ├── homelab-install-daemons.sh         # THE installer: agents -> daemons, one owner, + rollback
 │   ├── homelab-install-scheduled-jobs.sh  # ADR-107: the scheduled jobs -> system daemons
+│   ├── homelab-install-gh-shim.sh         # gh auth inside Paperclip native-runner runs (GUL-3091)
 │   ├── hermes-state-backup.sh             # nightly state.db -> MinIO (installed, never run from here)
 │   ├── hermes-memory-watchdog.sh          # hourly: memory config + backup-job health
 │   ├── homelab-service-run.sh             # exec wrapper every daemon calls (installed to /usr/local/libexec/homelab)
@@ -75,6 +76,28 @@ The scripts live here (ADR-108) because a script that exists only in `~/.hermes/
 host cannot be reviewed, restored onto a replacement Air, or fixed through GitOps. `HERMES_HOME` is
 passed in the plist — the installed script is no longer inside the Hermes tree and cannot infer it
 from `$0`.
+
+## `gh` inside Paperclip agent runs (GUL-3091)
+
+Paperclip's native runner (`paperclip_runner` + ACPX, e.g. the Lodge town round on the
+`Claude Code` agent) gives every run a **private throwaway `HOME`** under
+`/private/tmp/paperclip-acpx-*`. `gh` therefore cannot see `~/.config/gh`, and the round failed with
+`To get started with GitHub CLI, please run: gh auth login` even though the host was logged in.
+
+`PATH` is the only host environment the ACPX sandbox forwards, so the host installs a `gh` wrapper
+at `~/.local/bin/gh` with a link at `/usr/local/bin/gh` (login shells rebuild `PATH` from
+`/etc/paths`, which has `/usr/local/bin` but not `~/.local/bin`). The wrapper sets
+`GH_CONFIG_DIR=/Users/paperclip/.config/gh` for the `paperclip` user, copies no token, and steps
+aside when a run already has `GH_CONFIG_DIR`, `GH_TOKEN` or `GITHUB_TOKEN`.
+
+```
+host/paperclip-air/bin/homelab-install-gh-shim.sh     # idempotent; re-run after a rebuild
+```
+
+`git` needs nothing: `ssh` takes its keys from the passwd entry, not `$HOME`, so factory checkouts
+keep working in the sandbox. Root cause is a Paperclip gap (the Codex driver projects host GitHub
+auth for sandboxed shells, the ACPX driver does not) — if a later Paperclip release fixes it, delete
+the shim.
 
 ## Logs: rotate in place, because launchd never reopens the file
 
