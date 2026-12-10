@@ -131,7 +131,12 @@ spec:
     # module nor restarts the pod. BUMP THIS VALUE whenever custom_callbacks.py
     # changes, or the change will not take effect.
     podAnnotations:
-      litellm.session-callbacks-revision: "3"
+      litellm.session-callbacks-revision: "4"
+      # rev 4 (GUL-3089, 2026-12-10): OPENCODE_GO_HOPPERS added, and
+      # _is_opencode_go_model now accepts it. That PR also changed config.yaml,
+      # so checksum/config rolled the pod by luck; a callbacks-only change would
+      # not have, and the new set would have sat unused with the hop answering
+      # 400 "missing x-opencode-session". Reviewer finding F-1 on GUL-3097.
       # Provider keys come from the litellm-provider-keys Secret as env vars,
       # read only at pod start. BUMP THIS after rotating a key in
       # litellm-provider-keys.sops.yaml, or the pod keeps the old key.

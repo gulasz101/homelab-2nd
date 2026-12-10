@@ -103,6 +103,9 @@ group is not a fallback; it is the same wall with a different name.
 - **If the owner enables `glm-5.4-go`**, prefer that hop: the same model on the same subscription is
   a smaller quality step than a different family.
 - **If the entry names in `OPENCODE_GO_HOPPERS` ever stop pointing at a Go target**, delete the entry
-  and the stamp with it — the guard fails on a stale name either way.
+  and the stamp with it. The guard catches the dangerous direction today — an *unstamped* entry that
+  points at Go fails — but not this one: a hopper name whose edge was deleted or repointed still
+  passes, so the route keeps an unneeded stamp. Delete both by hand until the guard learns the
+  reverse check (follow-up filed from GUL-3097).
 - **If a local model with a 128k+ window appears on this hardware**, it beats every cloud hop here on
   both cost and wall-freedom.
