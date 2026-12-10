@@ -37,7 +37,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://paperclip.voitech.dev  # what t
 sudo ./bin/homelab-install-daemons.sh --status
 ```
 
-Six system daemons (`hermes-gateway`, `paperclip`, `minio-lan-proxy`, `gemini-tunnel`, `syncthing`, `hermes-dashboard`),
+Seven system daemons (`hermes-gateway`, `paperclip`, `minio-lan-proxy`, `litellm-lan-proxy`,
+`gemini-tunnel`, `syncthing`, `hermes-dashboard`),
 **no** matching user agents, and the heartbeat sender as a system daemon too (ADR-126 — it used to be
 a user agent, which on a headless host meant it never ran). If a service shows both `loaded` and
 `YES` (agent present) you have two owners: run the installer, which fixes it.
@@ -76,11 +77,11 @@ mv ~/Library/LaunchAgents/{ai.hermes.gateway,io.paperclip.server,io.paperclip.mi
    ~/Library/LaunchAgents.h2-336-backup-*/
 
 # 3. now kill the orphans: they are PPID 1, so nothing else will
-for p in 9000 3100 8083 8384 8642; do sudo lsof -nP -iTCP:$p -sTCP:LISTEN -t | xargs -r sudo kill -TERM; done
+for p in 9000 4000 3100 8083 8384 8642; do sudo lsof -nP -iTCP:$p -sTCP:LISTEN -t | xargs -r sudo kill -TERM; done
 # syncthing keeps a monitor parent: pkill -f 'syncthing --no-browser' as well
 
 # 4. bootstrap once the ports are free, then prove it
-for s in minio-lan-proxy paperclip gemini-tunnel syncthing hermes-gateway; do
+for s in minio-lan-proxy litellm-lan-proxy paperclip gemini-tunnel syncthing hermes-gateway; do
   sudo launchctl enable "system/dev.voitech.homelab.$s"
   sudo launchctl bootstrap system "/Library/LaunchDaemons/dev.voitech.homelab.$s.plist"
 done
@@ -151,6 +152,7 @@ the truth.
 | `hermes-gateway` (6 profiles) | 8642 | 90 s | *not measured* — killing it on purpose ends the run doing the killing (§2a); needs the attended drill | *pending drill* | ≤ 24 h — `~/.hermes` snapshot at 03:30 to OMV MinIO `hermes-state-backups` (ADR-071) |
 | `paperclip` | 3100 | 120 s | **14 s** (2026-10-30) | *pending drill* | minutes — CNPG WAL → OMV MinIO (barman plugin), daily base backup 03:00, 30 d retention |
 | `minio-lan-proxy` | 9000 | 30 s | **1 s** (2026-10-30) | *pending drill* | none needed (stateless relay) |
+| `litellm-lan-proxy` (health: TCP connect) | 4000 | 30 s | *pending drill* | *pending drill* | none needed (stateless relay; Paperclip AI gateway depends on it) |
 | `gemini-tunnel` | 8083 | 30 s | **1 s** (2026-10-30) | *pending drill* | none needed (stateless ssh forward) |
 | `syncthing` | 8384 | 30 s | **1 s** (2026-10-30) | *pending drill* | ≤ minutes (peer-to-peer; the vault lives on the other side too) |
 | `hermes-dashboard` | 9119 | 30 s | *not measured* | *pending drill* | none needed (stateless UI over `~/.hermes`, which has its own backup) |
@@ -189,7 +191,7 @@ and `gui_session` is 0 — the 2026-10-29 WindowServer logout — while silence 
 On the Air `gui_expected` stays 0 on purpose: nobody is supposed to be logged in.
 
 The heartbeat also carries per-component health (`hermes-gateway`, `paperclip`, `minio-lan-proxy`,
-`gemini-tunnel`, `syncthing`, `hermes-dashboard`), which is how the Hermes API gets watched at all: it binds
+`litellm-lan-proxy`, `gemini-tunnel`, `syncthing`, `hermes-dashboard`), which is how the Hermes API gets watched at all: it binds
 `127.0.0.1:8642` on the Air and only a process on the Air can see it.
 
 ### 5a. Claude Code auth is dead (GUL-641, signal corrected in GUL-661)

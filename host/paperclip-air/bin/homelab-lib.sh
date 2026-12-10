@@ -28,9 +28,9 @@ HOMELAB_AGENT_DIR="$HOMELAB_HOME/Library/LaunchAgents"
 # it has no business being on the public internet.
 HOMELAB_HEARTBEAT_URL_DEFAULT="http://192.168.1.179:30270/heartbeat"
 
-# The seven headless services, in start order. Keep this list and the plists in
+# The eight headless services, in start order. Keep this list and the plists in
 # launchd/daemons/ in step: tests/host-tree-check.sh fails otherwise.
-HOMELAB_SERVICES="hermes-gateway paperclip minio-lan-proxy gemini-tunnel syncthing hermes-dashboard voicebox-server"
+HOMELAB_SERVICES="hermes-gateway paperclip minio-lan-proxy litellm-lan-proxy gemini-tunnel syncthing hermes-dashboard voicebox-server"
 
 svc_label() { printf '%s.%s' "$HOMELAB_DOMAIN" "$1"; }
 
@@ -42,6 +42,7 @@ svc_port() {
     hermes-gateway)  echo 8642 ;;
     paperclip)       echo 3100 ;;
     minio-lan-proxy) echo 9000 ;;
+    litellm-lan-proxy) echo 4000 ;;
     gemini-tunnel)   echo 8083 ;;
     syncthing)       echo 8384 ;;
     hermes-dashboard) echo 9119 ;;
@@ -50,8 +51,9 @@ svc_port() {
   esac
 }
 
-# Path probed for a liveness answer. gemini-tunnel is an ssh port-forward, so a
-# TCP connect is the only honest check (http there would reach the far end).
+# Path probed for a liveness answer. gemini-tunnel is an ssh port-forward and
+# litellm-lan-proxy is a socat relay, so a TCP connect is the only honest check
+# (http there would reach the far end / there is no HTTP endpoint to ask).
 # The gateway's model route needs an API key: probing that every 60 s only wrote
 # `API server rejected invalid API key` into the gateway log. /health on 8642
 # answers 200 with no key.
@@ -60,6 +62,7 @@ svc_health_path() {
     hermes-gateway)  echo "/health" ;;
     paperclip)       echo "/" ;;
     minio-lan-proxy) echo "/minio/health/live" ;;
+    litellm-lan-proxy) echo "" ;;
     gemini-tunnel)   echo "" ;;
     syncthing)       echo "/rest/noauth/health" ;;
     # The dashboard runs with its auth gate on (dashboard.public_url is non-loopback),
@@ -88,6 +91,7 @@ svc_rto() {
     hermes-gateway)  echo 90 ;;
     paperclip)       echo 120 ;;
     minio-lan-proxy) echo 30 ;;
+    litellm-lan-proxy) echo 30 ;;
     gemini-tunnel)   echo 30 ;;
     syncthing)       echo 30 ;;
     hermes-dashboard) echo 30 ;;

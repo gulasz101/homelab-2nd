@@ -28,6 +28,7 @@ find_agent_plists() { # $1 = service name
     hermes-gateway)  names="ai.hermes.gateway.plist dev.voitech.homelab.hermes-gateway.plist" ;;
     paperclip)       names="io.paperclip.server.plist dev.voitech.homelab.paperclip.plist" ;;
     minio-lan-proxy) names="io.paperclip.minio-proxy.plist com.voitech.minio-proxy.plist dev.voitech.homelab.minio-lan-proxy.plist" ;;
+    litellm-lan-proxy) names="dev.voitech.homelab.litellm-lan-proxy.plist" ;;
     gemini-tunnel)   names="ai.hermes.gemini-tunnel.plist dev.voitech.homelab.gemini-tunnel.plist" ;;
     syncthing)       names="sh.brew.syncthing.plist dev.voitech.homelab.syncthing.plist" ;;
     *)               names="" ;;
