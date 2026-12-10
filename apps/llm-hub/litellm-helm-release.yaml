@@ -671,6 +671,20 @@ spec:
           model: openai/deepseek-v4.1-flash
           api_base: "https://opencode.ai/zen/go/v1"
           api_key: "os.environ/OPENCODE_GO_SUBSCRIPTION_API_KEY"
+          # 2026-12-10: this route had no timeout, so a hung opencode.ai would sit on
+          # LiteLLM's 6000 s default and the fallback chain would never run — same trap
+          # as GUL-97 and the Ollama DeepSeek routes (ADR-046). stream_timeout is looser
+          # than the Ollama routes' 60 s on purpose: this route carries a 1M window, so a
+          # 200-250k-token prompt legitimately takes a while to first token.
+          stream_timeout: 120
+          timeout: 600
+          num_retries: 0
+        # 2026-12-10: the window was undeclared here, so /model/info reported None and every
+        # consumer had to guess. Go publishes 1M in / 384k out for this model (OpenCode Go
+        # catalog); the -ds route next door already declares the same pair.
+        model_info:
+          max_input_tokens: 1048576
+          max_output_tokens: 393216
       - model_name: glm-5.3-flash-go
         litellm_params:
           model: openai/glm-5.3-flash
