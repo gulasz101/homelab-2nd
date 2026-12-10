@@ -22,6 +22,12 @@
 # one, and it reads the stamped-name set out of the hook itself instead of
 # hardcoding it.
 #
+# GUL-3089: the hook now carries TWO sets. OPENCODE_GO_UNSUFFIXED is
+# "served by Go but named without the suffix"; OPENCODE_GO_HOPPERS is "not
+# served by Go, but its chain hops into it, so it must be stamped too". Both
+# make an edge legal, so this guard unions them; a name in neither is still a
+# FAIL, and both directions are proved on fixtures.
+#
 # Hermetic: two files in this repo, no network, no cluster, no sops. The rule is
 # proved in both directions on throwaway fixtures, so a stale parser fails loud
 # instead of silently passing.
@@ -54,6 +60,7 @@ RE_API_BASE = re.compile(r"^\s*api_base:\s*\"?([^\"\s]+)\"?\s*$")
 RE_ENTRY = re.compile(r"^\s*- \{\"([^\"]+)\":\s*\[(.*)\]\}\s*$")
 RE_NAME = re.compile(r"\"([^\"]+)\"")
 RE_UNSUFFIXED = re.compile(r"OPENCODE_GO_UNSUFFIXED\s*=\s*\{([^}]*)\}")
+RE_HOPPERS = re.compile(r"OPENCODE_GO_HOPPERS\s*=\s*\{([^}]*)\}")
 
 
 def routes(lines: list[str]) -> dict[str, str]:
@@ -76,10 +83,17 @@ def routes(lines: list[str]) -> dict[str, str]:
 
 
 def bare_stamped_routes(path: Path) -> set[str]:
+    """Every entry model the hook stamps: Go-served bare names AND routes that
+    are not on Go but whose chain hops into it (GUL-3089)."""
     if not path.is_file():
         return set()
-    m = RE_UNSUFFIXED.search(path.read_text(encoding="utf-8"))
-    return set(RE_NAME.findall(m.group(1))) if m else set()
+    text = path.read_text(encoding="utf-8")
+    names: set[str] = set()
+    for pattern in (RE_UNSUFFIXED, RE_HOPPERS):
+        m = pattern.search(text)
+        if m:
+            names |= set(RE_NAME.findall(m.group(1)))
+    return names
 
 
 def main() -> int:
@@ -94,7 +108,10 @@ def main() -> int:
         return 1
     bare = bare_stamped_routes(hook)
     if not bare:
-        print(f"FAIL parsed 0 names out of OPENCODE_GO_UNSUFFIXED in {hook}")
+        print(
+            f"FAIL parsed 0 stamped names out of OPENCODE_GO_UNSUFFIXED / "
+            f"OPENCODE_GO_HOPPERS in {hook}"
+        )
         return 1
 
     dead: list[tuple[str, str]] = []
@@ -127,7 +144,7 @@ def main() -> int:
         return 1
     print(
         f"OK {entries} fallback entries: Go routes allowed only behind a stamped source "
-        f"({len(bare)} bare stamped routes: {', '.join(sorted(bare))})"
+        f"({len(bare)} stamped entry models: {', '.join(sorted(bare))})"
     )
     return 0
 
@@ -187,5 +204,43 @@ else
   pass "guard rejects a fallback target that is not a route"
 fi
 rm -rf "$FIX"
+
+# --- GUL-3089: a NON-Go entry that hops into Go is legal only when the hook
+# --- stamps it, and the guard must read that second set too ----------------
+FIX2=$(mktemp -d "${TMPDIR:-/tmp}/fb-hopper-XXXXXX")
+cat > "$FIX2/release.yaml" <<'YAML'
+      - model_name: go-route
+        litellm_params:
+          model: openai/some-model
+          api_base: https://opencode.ai/zen/go/v1
+      - model_name: hopper-entry
+        litellm_params:
+          model: openai/hopper
+          api_base: https://ollama.example.com/v1
+        fallbacks:
+        - {"hopper-entry": ["go-route"]}
+YAML
+cat > "$FIX2/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+    OPENCODE_GO_HOPPERS = {"hopper-entry"}
+YAML
+if python3 "$CHECK_PY" "$FIX2/release.yaml" "$FIX2/hook.yaml" >/dev/null 2>&1; then
+  pass "guard allows a Go hop from an entry listed in OPENCODE_GO_HOPPERS"
+else
+  bad "guard rejected a Go hop from an entry listed in OPENCODE_GO_HOPPERS"
+fi
+
+# same edge, name removed from the hopper set -> must fail again (the second
+# set is what makes the edge legal, not the mere existence of the set)
+cat > "$FIX2/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+    OPENCODE_GO_HOPPERS = {"some-other-route"}
+YAML
+if python3 "$CHECK_PY" "$FIX2/release.yaml" "$FIX2/hook.yaml" >/dev/null 2>&1; then
+  bad "guard passed a Go hop from an entry that is NOT in OPENCODE_GO_HOPPERS"
+else
+  pass "guard still rejects a Go hop from an entry missing from both sets"
+fi
+rm -rf "$FIX2"
 
 exit "$fail"

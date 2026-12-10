@@ -943,6 +943,32 @@ spec:
         # GUL-2037: Hindsight retain + consolidation (and Bill's Hermes profile,
         # ADR-113) run on beam-ollama. A 429 from ollama.com hops to the free pool.
         - {"beam-ollama": ["auto-freellmapi"]}
+        # GUL-3089 (2026-12-10): `glm-5.4-ollama` carried Claude Code and the
+        # Reviewer agent (both moved onto it on 9 Dec, GUL-3064/GUL-3067) and sat
+        # in NO chain. When ollama.com answered "you (gulasz101) have reached your
+        # session usage limit" the router had nowhere to hop: 236 RateLimitErrors
+        # in 24 h, five Paperclip runs died on request #1, the Morning PM review
+        # (GUL-3078) and two Lodge rounds (GUL-3080, GUL-3088) stopped, and
+        # Reviewer Sonnet went to status `error`. Same account wall as 6 Dec, the
+        # weekly variant (docs/llm-hub-retired-models.md).
+        # Target: `deepseek-v4.1-flash-go`, the flat-fee OpenCode Go subscription -
+        # a different vendor AND a different billing identity than ollama.com, so
+        # one wall cannot take both (ADR-068's rule; ADR-128 is the free-pool
+        # variant and it does not fit this lane). It is the only candidate that
+        # can actually serve these callers: Claude Code / Reviewer send agentic
+        # sessions of 50-100k tokens with tool schemas and max_tokens 32000, and
+        # this route alone carried 50.2M input tokens on 10 Dec. The free pool is
+        # ~8k TPM, the local route has a 65k window, and the paid DeepSeek API is
+        # a money decision for the owner, not a silent default.
+        # The Go hop needs a STAMPED entry model (GUL-2863/GUL-2895): the hook
+        # injects `x-opencode-session` from the entry model, so `glm-5.4-ollama`
+        # is listed in OPENCODE_GO_HOPPERS in
+        # litellm-session-callbacks-configmap.yaml. Verified 2026-12-10 that
+        # ollama.com accepts that header on the primary call (direct glm-5.4
+        # request carrying it answered 200), so the stamp costs the primary
+        # route nothing. `apps/llm-hub/tests/fallback-edges-check.sh` reads both
+        # sets and enforces the stamped-edge rule for this entry too.
+        - {"glm-5.4-ollama": ["deepseek-v4.1-flash-go"]}
         # GUL-2643: consolidation on the M1 Max; a stopped server (image job) or
         # a 200 s timeout moves the call to the cloud lane it used before.
         - {"hindsight-consolidation-local": ["beam-ollama", "auto-freellmapi"]}
