@@ -26,7 +26,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 DOMAIN="dev.voitech.homelab"
 APPLIANCE_USER="paperclip"
 APPLIANCE_HOME="/Users/paperclip"
-SERVICES="hermes-gateway paperclip minio-lan-proxy gemini-tunnel syncthing hermes-dashboard"
+SERVICES="hermes-gateway paperclip minio-lan-proxy litellm-lan-proxy gemini-tunnel syncthing hermes-dashboard"
 LAUNCHER="/usr/local/libexec/homelab/homelab-service-run.sh"
 
 RC=0
@@ -97,7 +97,7 @@ done
 # lived in gui/501: assert the shape that would have caught it.
 # GUL-2497: log-rotate is a scheduled job like the others and gets the same
 # shape assertions for free — it is a daemon, so it must be in system/ too.
-SCHEDULED="hermes-state-backup hermes-memory-watchdog log-rotate"
+SCHEDULED="hermes-state-backup hermes-memory-watchdog log-rotate paperclip-tidy-deferrals"
 for job in $SCHEDULED; do
   plist="$HERE/launchd/daemons/com.gulasz101.$job.plist"
   if [ ! -f "$plist" ]; then fail "missing scheduled-job plist launchd/daemons/com.gulasz101.$job.plist"; continue; fi
@@ -430,7 +430,7 @@ fi
 # proxy. This runs against fixture filenames, needs no launchd, and is the
 # regression guard for that.
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/host-tree-agents.XXXXXX")
-for n in ai.hermes.gateway io.paperclip.server io.paperclip.minio-proxy ai.hermes.gemini-tunnel sh.brew.syncthing; do
+for n in ai.hermes.gateway io.paperclip.server io.paperclip.minio-proxy ai.hermes.gemini-tunnel sh.brew.syncthing dev.voitech.homelab.litellm-lan-proxy; do
   : >"$fixture/$n.plist"
 done
 # homelab-lib.sh ASSIGNS HOMELAB_AGENT_DIR, so the fixture path has to be set
@@ -444,6 +444,7 @@ export HOMELAB_AGENT_DIR
 for pair in hermes-gateway:ai.hermes.gateway.plist \
             paperclip:io.paperclip.server.plist \
             minio-lan-proxy:io.paperclip.minio-proxy.plist \
+            litellm-lan-proxy:dev.voitech.homelab.litellm-lan-proxy.plist \
             gemini-tunnel:ai.hermes.gemini-tunnel.plist \
             syncthing:sh.brew.syncthing.plist; do
   svc=${pair%%:*}; want=${pair#*:}

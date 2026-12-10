@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  litellm-lan-proxy — root LaunchDaemon (ADR-098 model A, H2-336).
+
+  Lives in the SYSTEM launchd domain on purpose: a WindowServer hang logs the GUI
+  session out on 2026-10-29-style failures, and launchd unloads every job in
+  gui/<uid> when that happens. A daemon is untouched by that teardown.
+
+  The bridge is a socat relay: 127.0.0.1:4000 -> the k3s LiteLLM NodePort
+  (192.168.1.179:30400). Paperclip's AI gateway needs an HTTPS or loopback base
+  URL, and the Cloudflare edge was killing long GLM-5.4 requests at ~100 s. On
+  loopback that traffic never touches the tunnel.
+
+  Do not also keep a LaunchAgent for this service. homelab-install-daemons.sh
+  removes it and tests/host-tree-check.sh fails if one is shipped here.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.voitech.homelab.litellm-lan-proxy</string>
+
+	<!-- The command itself is host state: /Users/paperclip/.config/homelab/services.env -->
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/usr/local/libexec/homelab/homelab-service-run.sh</string>
+		<string>litellm-lan-proxy</string>
+	</array>
+
+	<key>UserName</key>
+	<string>paperclip</string>
+	<key>GroupName</key>
+	<string>staff</string>
+
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ExitTimeOut</key>
+	<integer>15</integer>
+
+	<key>WorkingDirectory</key>
+	<string>/Users/paperclip</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>HOME</key>
+		<string>/Users/paperclip</string>
+		<key>LANG</key>
+		<string>en_GB.UTF-8</string>
+	</dict>
+
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>/Users/paperclip/Library/Logs/homelab/litellm-lan-proxy.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/paperclip/Library/Logs/homelab/litellm-lan-proxy.err.log</string>
+</dict>
+</plist>

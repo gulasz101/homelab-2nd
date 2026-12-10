@@ -49,7 +49,12 @@ TREE_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
 # GUL-2497: log-rotate joined the list for the same reason (a headless host must
 # keep its own logs bounded) and needs nothing from homelab-lib.sh beyond being
 # deployed next to it.
-SCHEDULED_JOBS="hermes-state-backup vault-backup hermes-memory-watchdog heartbeat log-rotate"
+# 2026-12-10: paperclip-tidy-deferrals joined the list. Paperclip's receipt
+# reconciler retries wakeups that can never settle (issue already done/cancelled)
+# every ~5 min, forever, and logs an AggregateError each cycle. Settling those
+# rows needs the k3s-derived Paperclip DB, so it cannot live in the app; see
+# bin/paperclip-tidy-deferrals.sh for the bug and the exact selection rule.
+SCHEDULED_JOBS="hermes-state-backup vault-backup hermes-memory-watchdog heartbeat log-rotate paperclip-tidy-deferrals"
 TS=$(date '+%Y%m%d-%H%M%S')
 BACKUP_DIR="$HOMELAB_HOME/Library/LaunchAgents.h2-336-backup-$TS"
 SCRIPTS_BACKUP_DIR="$HOMELAB_HOME/.hermes/scripts.superseded-$TS"
@@ -102,6 +107,7 @@ print_plan() {
   say "hermes-memory-watchdog  $(sched_label hermes-memory-watchdog)    hourly (StartInterval 3600)"
   say "heartbeat               $(sched_label heartbeat)     every 60 s (StartInterval 60, ADR-126)"
   say "log-rotate              $(sched_label log-rotate)                daily 01:20 (StartCalendarInterval, GUL-2497)"
+  say "paperclip-tidy-deferrals $(sched_label paperclip-tidy-deferrals)   weekly Sun 07:10 (StartCalendarInterval)"
   say ""
   say "steps: deploy scripts -> retire gui agent (backup kept) -> install plist ->"
   say "       bootstrap system/<label> -> kickstart -k -> assert username = $HOMELAB_USER"

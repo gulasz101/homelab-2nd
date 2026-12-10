@@ -37,6 +37,7 @@ host/paperclip-air/
 │   │   ├── dev.voitech.homelab.hermes-gateway.plist
 │   │   ├── dev.voitech.homelab.paperclip.plist
 │   │   ├── dev.voitech.homelab.minio-lan-proxy.plist
+│   │   ├── dev.voitech.homelab.litellm-lan-proxy.plist  # loopback 4000 -> k3s LiteLLM 192.168.1.179:30400 (socat)
 │   │   ├── dev.voitech.homelab.gemini-tunnel.plist
 │   │   ├── dev.voitech.homelab.syncthing.plist
 │   │   ├── dev.voitech.homelab.hermes-dashboard.plist   # loopback only; phone reaches it via Cloudflare (GUL-1111)
