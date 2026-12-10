@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  com.gulasz101.paperclip-tidy-deferrals — stop Paperclip's delivery receipts
+  retrying forever. SYSTEM LaunchDaemon (ADR-107).
+
+  Why this exists: a wakeup parked as `deferred_issue_execution` whose issue has
+  since gone done/cancelled (or been reassigned) can never settle — the bundled
+  server throws StaleExecutionContinuationError and leaves the row in place. The
+  receipt reconciler then retries ALL of them every ~5 minutes, logging
+  "Delivery reconciliation failed" and an AggregateError per cycle, until someone
+  settles the rows by hand. 64 of them had piled up by 2026-12-10. The script
+  settles only provably-dead rows, archiving each one first; the full reasoning
+  is in bin/paperclip-tidy-deferrals.sh.
+
+  Weekly, Sunday 07:10. Not more often: the loop is harmless apart from the log
+  and a few ms of DB work, and rows only become dead when an issue closes. Clear
+  of log-rotate (01:20), vault-backup (02:40), hermes-state-backup (03:30) and
+  the 05:30 Claude Code run, so it never fights for the box or the DB. A missed
+  calendar event fires when the Air next wakes — nobody has to be logged in.
+
+  UserName=paperclip for the same reason as log-rotate: the log it writes and the
+  kubeconfig it reads belong to the appliance user, and root would leave
+  root-owned files behind.
+
+  Install (person or agent, from a merged main checkout):
+    sudo ./bin/homelab-install-scheduled-jobs.sh
+  Prove it (a hand-run is not a substitute — it hides a dead schedule):
+    sudo launchctl print system/com.gulasz101.paperclip-tidy-deferrals | head -20
+    sudo launchctl kickstart -k system/com.gulasz101.paperclip-tidy-deferrals
+    tail -5 ~/Library/Logs/homelab/paperclip-tidy-deferrals.launchd.log
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.gulasz101.paperclip-tidy-deferrals</string>
+
+  <key>UserName</key>
+  <string>paperclip</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>/usr/local/libexec/homelab/paperclip-tidy-deferrals.sh</string>
+  </array>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/Users/paperclip/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key>
+    <string>/Users/paperclip</string>
+    <!-- asserted by tests/host-tree-check.sh on every scheduled-job plist -->
+    <key>HERMES_HOME</key>
+    <string>/Users/paperclip/.hermes</string>
+  </dict>
+
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>0</integer>
+    <key>Hour</key>
+    <integer>7</integer>
+    <key>Minute</key>
+    <integer>10</integer>
+  </dict>
+
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/paperclip/Library/Logs/homelab/paperclip-tidy-deferrals.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/paperclip/Library/Logs/homelab/paperclip-tidy-deferrals.launchd.log</string>
+</dict>
+</plist>

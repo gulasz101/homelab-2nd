@@ -97,7 +97,7 @@ done
 # lived in gui/501: assert the shape that would have caught it.
 # GUL-2497: log-rotate is a scheduled job like the others and gets the same
 # shape assertions for free — it is a daemon, so it must be in system/ too.
-SCHEDULED="hermes-state-backup hermes-memory-watchdog log-rotate"
+SCHEDULED="hermes-state-backup hermes-memory-watchdog log-rotate paperclip-tidy-deferrals"
 for job in $SCHEDULED; do
   plist="$HERE/launchd/daemons/com.gulasz101.$job.plist"
   if [ ! -f "$plist" ]; then fail "missing scheduled-job plist launchd/daemons/com.gulasz101.$job.plist"; continue; fi
