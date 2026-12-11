@@ -189,10 +189,24 @@ vision, and Hindsight consolidation gets flint: swap back with `release` when th
 Install or update (from the Air):
 
 ```bash
-scp host/m1max/bin/gpu-slot.sh host/m1max/bin/llama-chat.sh m1max:.local/bin/
+scp host/m1max/bin/gpu-slot.sh host/m1max/bin/llama-chat.sh host/m1max/bin/strata-chat.sh m1max:.local/bin/
 scp host/m1max/launchd/agents/com.gulasz101.gpu-slot-keeper.plist \
-    host/m1max/launchd/agents/com.gulasz101.llama-chat.plist m1max:Library/LaunchAgents/
-ssh m1max 'for l in llama-chat gpu-slot-keeper; do launchctl bootout gui/$(id -u)/com.gulasz101.$l 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.$l.plist; done'
+    host/m1max/launchd/agents/com.gulasz101.llama-chat.plist \
+    host/m1max/launchd/agents/com.gulasz101.strata-chat.plist m1max:Library/LaunchAgents/
+ssh m1max 'for l in strata-chat gpu-slot-keeper; do launchctl bootout gui/$(id -u)/com.gulasz101.$l 2>/dev/null; launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.$l.plist; done'
+```
+
+Only one chat LLM runs at a time. Since ADR-138 that is `com.gulasz101.strata-chat`
+(Strata-Metal, 524288 context); `com.gulasz101.llama-chat` (llama.cpp, 65536) is the rollback
+and must stay **booted out** while Strata holds `:1234` — both listen on the same port:
+
+```bash
+# rollback to llama.cpp
+launchctl bootout gui/$(id -u)/com.gulasz101.strata-chat
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.llama-chat.plist
+# and back again
+launchctl bootout gui/$(id -u)/com.gulasz101.llama-chat
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.gulasz101.strata-chat.plist
 ```
 
 LM Studio is decommissioned, not deleted: its server autostart is off and the app is closed. It
