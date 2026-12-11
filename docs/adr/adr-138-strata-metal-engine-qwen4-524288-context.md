@@ -61,7 +61,8 @@ rest streamed, and **MFlashKV** — KV cells on NVMe with a hot pool in RAM.
   - 62 991 tokens: needle found, 137.9 s wall.
   - 130 813 tokens: needle found, **437.7 tok/s prefill** (298.9 s), 34.3 tok/s decode, 6 prefill
     checkpoints.
-  - See the tracking note for the ~445k run.
+  - 441 419 tokens: needle found and cited by record number, 368.9 tok/s prefill (1196 s, i.e. ~20
+    minutes of cold prefill), 35.2 tok/s decode. **6.7x the old 65536 ceiling.**
   Prefill is *faster* than the llama.cpp baseline (~295 tok/s), so the bigger window did not cost
   throughput, which was the whole fear.
 - **Swap went from 8.07 GB to ~1.7 GB** with the engine loaded, because weights are no longer
