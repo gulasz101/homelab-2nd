@@ -3,12 +3,12 @@
 # gpu-slot.sh — one GPU slot on the M1 Max, shared by the local LLM and the local
 # image engines (GUL-1431).
 #
-# The M1 Max has 32 GB. Qwen4-35B-A3B (GGUF UD-IQ4_XS weights 20.5 GB, its 20B
-# n-gram table 11.5 GB read lazily off SSD, MTP head 2.0 GB) served by llama.cpp
-# `llama-server` (launchd com.gulasz101.llama-chat, host/m1max/bin/llama-chat.sh,
-# engine b13032 since GUL-2877; LM Studio until GUL-2643) holds about 21 GB at
-# 64k context and 2 slots (measured 2026-12-06). One Ideogram 4 job
-# needs about 17-18 GB. Both
+# The M1 Max has 32 GB. Qwen4-35B-A3B served by Strata-Metal `strata`
+# (launchd com.gulasz101.strata-chat, host/m1max/bin/strata-chat.sh) since
+# ADR-138: GSQ-RCO IQ3_S 16.6 GB, PLE table 11.5 GB on SSD, 11.5 GB arena,
+# 524288 context with MFlashKV. It replaces llama.cpp `llama-server`
+# (com.gulasz101.llama-chat, b13032, 64k, ~21 GB), which stays installed but
+# unloaded as the rollback. One Ideogram 4 job needs about 17-18 GB. Both
 # together would push the box past the GPU limit, so they take turns, and the
 # owner ruled that images win:
 #
@@ -70,7 +70,11 @@ set -uo pipefail
 
 LAUNCHCTL="${LAUNCHCTL:-/bin/launchctl}"
 CURL="${CURL:-/usr/bin/curl}"
-LLAMA_LABEL="${LLAMA_LABEL:-com.gulasz101.llama-chat}"
+# The chat LLM that owns the slot. ADR-138: that is Strata-Metal
+# (com.gulasz101.strata-chat) now, not llama.cpp. The llama.cpp agent
+# (com.gulasz101.llama-chat) stays installed but unloaded as the rollback:
+# drive it with LLAMA_LABEL=com.gulasz101.llama-chat and LLAMA_URL as before.
+LLAMA_LABEL="${LLAMA_LABEL:-com.gulasz101.strata-chat}"
 LLAMA_PLIST="${LLAMA_PLIST:-$HOME/Library/LaunchAgents/$LLAMA_LABEL.plist}"
 LLAMA_URL="${LLAMA_URL:-http://127.0.0.1:1234}"
 LAUNCH_DOMAIN="${LAUNCH_DOMAIN:-gui/$(id -u)}"

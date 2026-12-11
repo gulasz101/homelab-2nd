@@ -137,6 +137,7 @@ ADRs are numbered sequentially. The numbering is not reused if an ADR is superse
 | ADR-135 | Observability design — one telemetry pipeline, one dashboard standard, three SLOs | Accepted | 2026-11-18 |
 | ADR-136 | The local chat model is Qwen4-35B-A3B on a pinned upstream llama.cpp build, with the n-gram table on SSD | Accepted | 2026-12-06 |
 | ADR-137 | heartbeat_runs ANALYZE was OOMKilling paperclip-db — 3Gi limit plus statistics target 0 | Accepted | 2026-12-09 |
+| ADR-138 | The Max serves Qwen4 through Strata-Metal, at a 524288-token context window | Proposed | 2026-12-11 |
 
 > Note: rows ADR-057…ADR-061 and ADR-063…ADR-066 were back-filled on 2026-10-16 alongside
 > ADR-067 — the files had landed without index rows (same recurring miss as ADR-035/036,
