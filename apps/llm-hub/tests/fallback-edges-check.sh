@@ -28,6 +28,20 @@
 # make an edge legal, so this guard unions them; a name in neither is still a
 # FAIL, and both directions are proved on fixtures.
 #
+# GUL-3102, three gaps from the GUL-3097 review, closed here:
+#   1. Wrapped entries. `fallbacks` is YAML, not one entry per line: an entry
+#      may continue on the next line (the qwen4 local chain does). The old
+#      line-level regex silently skipped it - 16 of 17 starters parsed. The
+#      parser now follows a wrapped entry to its closing `]}`, and the entry
+#      count is asserted against an independent count of `- {"` starters, so a
+#      parser that goes stale fails the check instead of passing quietly.
+#   2. The reverse direction of the two-set model. A name in
+#      OPENCODE_GO_HOPPERS is legal only BECAUSE it hops into Go; delete or
+#      repoint that edge and the stamp is dead weight on a non-Go route. The
+#      guard now fails on a hopper with no Go target (or one that is not a
+#      route at all), which is why the ADR no longer asks anyone to remember
+#      to delete the name by hand.
+#
 # Hermetic: two files in this repo, no network, no cluster, no sops. The rule is
 # proved in both directions on throwaway fixtures, so a stale parser fails loud
 # instead of silently passing.
@@ -47,7 +61,8 @@ trap 'rm -rf "$WORK"' EXIT
 CHECK_PY="$WORK/check.py"
 
 cat > "$CHECK_PY" <<'PY'
-"""Fail when a Go-base fallback target sits behind an unstamped entry model."""
+"""Fail when a Go-base fallback target sits behind an unstamped entry model,
+and when a stamped hopper has no Go target left to hop into."""
 from __future__ import annotations
 
 import re
@@ -57,10 +72,17 @@ from pathlib import Path
 GO_MARKER = "opencode.ai/zen/go"
 RE_ROUTE = re.compile(r"^ {6}- model_name:\s*\"?([A-Za-z0-9._:-]+)\"?\s*$")
 RE_API_BASE = re.compile(r"^\s*api_base:\s*\"?([^\"\s]+)\"?\s*$")
-RE_ENTRY = re.compile(r"^\s*- \{\"([^\"]+)\":\s*\[(.*)\]\}\s*$")
+RE_ENTRY_START = re.compile(r"^\s*- \{\"([^\"]+)\":\s*\[(.*)$")
 RE_NAME = re.compile(r"\"([^\"]+)\"")
 RE_UNSUFFIXED = re.compile(r"OPENCODE_GO_UNSUFFIXED\s*=\s*\{([^}]*)\}")
 RE_HOPPERS = re.compile(r"OPENCODE_GO_HOPPERS\s*=\s*\{([^}]*)\}")
+
+
+def is_starter(line: str) -> bool:
+    """Independent count of fallback entry starters. Deliberately looser than
+    RE_ENTRY_START: if the parser ever misses a shape this counts, the counts
+    disagree and the check fails instead of skipping the entry."""
+    return line.lstrip().startswith('- {"')
 
 
 def routes(lines: list[str]) -> dict[str, str]:
@@ -82,18 +104,44 @@ def routes(lines: list[str]) -> dict[str, str]:
     return out
 
 
-def bare_stamped_routes(path: Path) -> set[str]:
-    """Every entry model the hook stamps: Go-served bare names AND routes that
-    are not on Go but whose chain hops into it (GUL-3089)."""
+def fallback_entries(lines: list[str]) -> tuple[list[tuple[str, list[str]]], int]:
+    """Every `- {"source": [targets]}` entry, wrapped ones included."""
+    entries: list[tuple[str, list[str]]] = []
+    starters = 0
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if is_starter(line):
+            starters += 1
+        m = RE_ENTRY_START.match(line)
+        if not m:
+            i += 1
+            continue
+        source, body = m.group(1), m.group(2)
+        while "]}" not in body and i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if is_starter(nxt) or RE_ROUTE.match(nxt) or not nxt.strip():
+                break
+            i += 1
+            if nxt.lstrip().startswith("#"):
+                continue
+            body += " " + nxt.strip()
+        entries.append((source, RE_NAME.findall(body.split("]}")[0])))
+        i += 1
+    return entries, starters
+
+
+def stamped_sets(path: Path) -> tuple[set[str], set[str]]:
+    """The two names sets out of the hook: Go-served bare names, and routes
+    that are not on Go but whose chain hops into it (GUL-3089)."""
     if not path.is_file():
-        return set()
+        return set(), set()
     text = path.read_text(encoding="utf-8")
-    names: set[str] = set()
+    out: list[set[str]] = []
     for pattern in (RE_UNSUFFIXED, RE_HOPPERS):
         m = pattern.search(text)
-        if m:
-            names |= set(RE_NAME.findall(m.group(1)))
-    return names
+        out.append(set(RE_NAME.findall(m.group(1))) if m else set())
+    return out[0], out[1]
 
 
 def main() -> int:
@@ -106,31 +154,41 @@ def main() -> int:
     if not api:
         print(f"FAIL parsed 0 route definitions out of {release} - parser is stale")
         return 1
-    bare = bare_stamped_routes(hook)
+    unsuffixed, hoppers = stamped_sets(hook)
+    bare = unsuffixed | hoppers
     if not bare:
         print(
             f"FAIL parsed 0 stamped names out of OPENCODE_GO_UNSUFFIXED / "
             f"OPENCODE_GO_HOPPERS in {hook}"
         )
         return 1
+    entries, starters = fallback_entries(lines)
+    if not entries:
+        print(f"FAIL parsed 0 fallback entries out of {release} - parser is stale")
+        return 1
+    if len(entries) != starters:
+        print(
+            f"FAIL parsed {len(entries)} of {starters} fallback entry starters in "
+            f"{release} - the parser is skipping entries, so a wrapped Go edge "
+            f"would pass unchecked"
+        )
+        return 1
 
     dead: list[tuple[str, str]] = []
     unknown: list[tuple[str, str]] = []
-    entries = 0
-    for line in lines:
-        m = RE_ENTRY.match(line)
-        if not m:
-            continue
-        entries += 1
-        source = m.group(1)
+    go_sources: dict[str, set[str]] = {}
+    for source, targets in entries:
         stamped = source.endswith("-go") or source in bare
-        for target in RE_NAME.findall(m.group(2)):
+        for target in targets:
             if target == source:
                 continue
             if target not in api:
                 unknown.append((source, target))
-            elif not stamped and GO_MARKER in api[target]:
-                dead.append((source, target))
+                continue
+            if GO_MARKER in api[target]:
+                go_sources.setdefault(source, set()).add(target)
+                if not stamped:
+                    dead.append((source, target))
 
     for source, target in dead:
         print(
@@ -140,10 +198,30 @@ def main() -> int:
         )
     for source, target in unknown:
         print(f"FAIL fallback {source} -> {target}: {target} is not a route in this file")
+
+    # GUL-3102: the reverse direction. A hopper name earns its stamp from a Go
+    # edge; without one it is an unnecessary stamp on a non-Go route, kept
+    # forever because nothing failed.
+    for name in sorted(hoppers):
+        if name not in api:
+            print(
+                f"FAIL OPENCODE_GO_HOPPERS lists {name}, which is not a route in "
+                f"{release}: a stamp on no route cannot be earned - delete the name"
+            )
+            dead.append((name, ""))
+        elif not go_sources.get(name):
+            print(
+                f"FAIL OPENCODE_GO_HOPPERS lists {name} but its chain has no target on "
+                f"{GO_MARKER}: the stamp is unnecessary on a non-Go route - repoint the "
+                f"chain at Go, or delete the name from the hook (GUL-3102)"
+            )
+            dead.append((name, ""))
+
     if dead or unknown:
         return 1
     print(
-        f"OK {entries} fallback entries: Go routes allowed only behind a stamped source "
+        f"OK {len(entries)}/{starters} fallback entries parsed: Go targets only behind "
+        f"a stamped source, and every hopper still has a Go target "
         f"({len(bare)} stamped entry models: {', '.join(sorted(bare))})"
     )
     return 0
@@ -205,6 +283,47 @@ else
 fi
 rm -rf "$FIX"
 
+# --- GUL-3102 F-2: an entry wrapped onto a second line is still one entry ---
+FIXW=$(mktemp -d "${TMPDIR:-/tmp}/fb-wrapped-XXXXXX")
+cat > "$FIXW/release.yaml" <<'YAML'
+      - model_name: go-route
+        litellm_params:
+          model: openai/some-model
+          api_base: https://opencode.ai/zen/go/v1
+      - model_name: other-route
+        litellm_params:
+          model: openai/other
+          api_base: https://api.example.com/v1
+      - model_name: wrapped-entry
+        litellm_params:
+          model: openai/glm
+          api_base: https://ollama.example.com/v1
+        fallbacks:
+        - {"wrapped-entry": ["other-route",
+            "go-route"]}
+YAML
+cat > "$FIXW/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+YAML
+
+if python3 "$CHECK_PY" "$FIXW/release.yaml" "$FIXW/hook.yaml" >/dev/null 2>&1; then
+  bad "guard passed a wrapped entry whose second line hops into Go (parser skips wrapped entries)"
+else
+  pass "guard reads a wrapped entry and rejects its Go hop"
+fi
+
+# the same wrapped edge from a stamped entry stays legal
+cat > "$FIXW/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+    OPENCODE_GO_HOPPERS = {"wrapped-entry"}
+YAML
+if python3 "$CHECK_PY" "$FIXW/release.yaml" "$FIXW/hook.yaml" >/dev/null 2>&1; then
+  pass "guard allows a wrapped entry listed in OPENCODE_GO_HOPPERS"
+else
+  bad "guard rejected a wrapped Go hop from an entry listed in OPENCODE_GO_HOPPERS"
+fi
+rm -rf "$FIXW"
+
 # --- GUL-3089: a NON-Go entry that hops into Go is legal only when the hook
 # --- stamps it, and the guard must read that second set too ----------------
 FIX2=$(mktemp -d "${TMPDIR:-/tmp}/fb-hopper-XXXXXX")
@@ -240,6 +359,55 @@ if python3 "$CHECK_PY" "$FIX2/release.yaml" "$FIX2/hook.yaml" >/dev/null 2>&1; t
   bad "guard passed a Go hop from an entry that is NOT in OPENCODE_GO_HOPPERS"
 else
   pass "guard still rejects a Go hop from an entry missing from both sets"
+fi
+
+# --- GUL-3102 F-3: the reverse direction of the two-set model --------------
+# the hopper's edge is repointed off Go: the name must not stay in the set
+cat > "$FIX2/release.yaml" <<'YAML'
+      - model_name: go-route
+        litellm_params:
+          model: openai/some-model
+          api_base: https://opencode.ai/zen/go/v1
+      - model_name: plain-route
+        litellm_params:
+          model: openai/plain
+          api_base: https://api.example.com/v1
+      - model_name: hopper-entry
+        litellm_params:
+          model: openai/hopper
+          api_base: https://ollama.example.com/v1
+        fallbacks:
+        - {"hopper-entry": ["plain-route"]}
+YAML
+cat > "$FIX2/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+    OPENCODE_GO_HOPPERS = {"hopper-entry"}
+YAML
+if python3 "$CHECK_PY" "$FIX2/release.yaml" "$FIX2/hook.yaml" >/dev/null 2>&1; then
+  bad "guard passed a hopper whose chain no longer points at Go"
+else
+  pass "guard rejects a hopper whose chain has no Go target"
+fi
+
+# a hopper name that is not a route at all is drift too
+cat > "$FIX2/release.yaml" <<'YAML'
+      - model_name: go-route
+        litellm_params:
+          model: openai/some-model
+          api_base: https://opencode.ai/zen/go/v1
+      - model_name: plain-route
+        litellm_params:
+          model: openai/plain
+          api_base: https://api.example.com/v1
+YAML
+cat > "$FIX2/hook.yaml" <<'YAML'
+    OPENCODE_GO_UNSUFFIXED = {"bare-stamped"}
+    OPENCODE_GO_HOPPERS = {"deleted-route"}
+YAML
+if python3 "$CHECK_PY" "$FIX2/release.yaml" "$FIX2/hook.yaml" >/dev/null 2>&1; then
+  bad "guard passed a hopper name that is not a route"
+else
+  pass "guard rejects a hopper name that is not a route"
 fi
 rm -rf "$FIX2"
 
