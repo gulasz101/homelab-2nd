@@ -923,14 +923,9 @@ spec:
         fallbacks:
         - {"qwen3.8-flash": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash": ["deepseek-v4.1-flash-ollama"]}
-        # GUL-3131 (2026-12-12, Ollama weekly wall): the flat-fee Go hop gained a
-        # paid last resort. A Go wall used to end on `-ollama`, which is the same
-        # account as nothing (different vendor, so that hop is still right) but a
-        # LEAF, so "Go walled AND Ollama walled" ended in a hard error with no
-        # third slot. `-1017-ds` is DeepSeek's own API on Wojtek's paid key - the
-        # same last-resort hop GUL-783 already accepted on the `-1017-*` pair, and
-        # it only fires when both free-ish accounts refuse at once.
-        - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama", "deepseek-v4.1-flash-1017-ds"]}
+        - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama"]}
+        # (GUL-2643's guard keeps the hop home to the subscription as the ONLY one on this
+        # route, so the paid third slot is reached through the entry below instead.)
         # GUL-3131 (2026-12-12): `deepseek-v4.1-flash-ollama` was in model_list and
         # in NO fallback chain - a leaf on the one account that walls. On 12 Dec
         # ollama.com returned "you (gulasz101) have reached your weekly usage limit"
