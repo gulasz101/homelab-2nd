@@ -131,7 +131,11 @@ spec:
     # module nor restarts the pod. BUMP THIS VALUE whenever custom_callbacks.py
     # changes, or the change will not take effect.
     podAnnotations:
-      litellm.session-callbacks-revision: "4"
+      litellm.session-callbacks-revision: "5"
+      # rev 5 (GUL-3131, 2026-12-12): OPENCODE_GO_HOPPERS gains
+      # `deepseek-v4.1-flash-ollama`, the entry of the new Ollama -> Go wall hop
+      # in router_settings.fallbacks. A callbacks-only change never reloads on
+      # its own (subPath + import at startup), so this bump is the rollout.
       # rev 4 (GUL-3089, 2026-12-10): OPENCODE_GO_HOPPERS added, and
       # _is_opencode_go_model now accepts it. That PR also changed config.yaml,
       # so checksum/config rolled the pod by luck; a callbacks-only change would
@@ -919,7 +923,35 @@ spec:
         fallbacks:
         - {"qwen3.8-flash": ["deepseek-v4.1-flash", "deepseek-v4.1-flash-ollama"]}
         - {"deepseek-v4.1-flash": ["deepseek-v4.1-flash-ollama"]}
-        - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama"]}
+        # GUL-3131 (2026-12-12, Ollama weekly wall): the flat-fee Go hop gained a
+        # paid last resort. A Go wall used to end on `-ollama`, which is the same
+        # account as nothing (different vendor, so that hop is still right) but a
+        # LEAF, so "Go walled AND Ollama walled" ended in a hard error with no
+        # third slot. `-1017-ds` is DeepSeek's own API on Wojtek's paid key - the
+        # same last-resort hop GUL-783 already accepted on the `-1017-*` pair, and
+        # it only fires when both free-ish accounts refuse at once.
+        - {"deepseek-v4.1-flash-go": ["deepseek-v4.1-flash-ollama", "deepseek-v4.1-flash-1017-ds"]}
+        # GUL-3131 (2026-12-12): `deepseek-v4.1-flash-ollama` was in model_list and
+        # in NO fallback chain - a leaf on the one account that walls. On 12 Dec
+        # ollama.com returned "you (gulasz101) have reached your weekly usage limit"
+        # for every request (630 RateLimitErrors in 12 h), and because this group
+        # had nowhere to hop, every consumer pinned to it died outright: Szarik and
+        # the Hermes profiles szarik/florian/matejko/billcipher, i.e. the agent that
+        # was meant to work GUL-3126. The hop is the OpenCode Go subscription - a
+        # different vendor AND a different billing identity, flat fee, and measured
+        # live at 13:44 UTC on 12 Dec: `-go` answered 200 in 1.8 s WITH a tool call
+        # while `-ollama` answered 429 (ref dabd5c3c). The Go hop needs the entry to
+        # be STAMPED (GUL-2863/GUL-2895: the session header is resolved from the
+        # ENTRY model), so this name is in OPENCODE_GO_HOPPERS and the callbacks
+        # revision was bumped in the same commit; apps/llm-hub/tests/
+        # fallback-edges-check.sh enforces it. Second hop is the paid DeepSeek key,
+        # last resort, same judgement as the `-1017-*` pairs above.
+        # Both directions exist on purpose (this entry -> Go, and `-go` -> this
+        # entry). LiteLLM does not loop on that: run_async_fallback carries
+        # `attempted_targets` and skips a group it already failed on, and
+        # fallback_depth is capped at max_fallbacks (5) - verified in the running
+        # pod (litellm/router_utils/fallback_event_handlers.py:672-731).
+        - {"deepseek-v4.1-flash-ollama": ["deepseek-v4.1-flash-go", "deepseek-v4.1-flash-1017-ds"]}
         # GUL-2863 (2026-12-06): the Morning Brew writer is `beam-contributor-go` since the
         # owner repinned it (2026-12-06); before that it was `glm-5.3-flash-ollama`
         # (GUL-2560) and it sat in NO chain, so ollama.com's weekly wall dropped all 49
