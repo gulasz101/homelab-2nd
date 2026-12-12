@@ -76,7 +76,13 @@ data:
     # every Claude Code / Reviewer run on 10 Dec. Stamping costs the primary
     # route nothing - ollama.com ignores the extra header (verified 2026-12-10:
     # a direct glm-5.4 request carrying x-opencode-session answered 200).
-    OPENCODE_GO_HOPPERS = {"glm-5.4-ollama"}
+    #
+    # GUL-3131 (2026-12-12): `deepseek-v4.1-flash-ollama` joins for the same
+    # reason. It was a LEAF, so the same ollama.com weekly wall killed Szarik and
+    # the Hermes profiles szarik/florian/matejko/billcipher on every call. Its new
+    # hop to `deepseek-v4.1-flash-go` is illegal without the stamp (the entry is
+    # not served by Go), and the callbacks revision was bumped with it.
+    OPENCODE_GO_HOPPERS = {"glm-5.4-ollama", "deepseek-v4.1-flash-ollama"}
 
     # Explicit LiteLLM session headers (LiteLLM's own resolution order).
     EXPLICIT_SESSION_HEADERS = ("x-litellm-trace-id", "x-litellm-session-id")
