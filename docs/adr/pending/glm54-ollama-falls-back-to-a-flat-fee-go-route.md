@@ -68,7 +68,9 @@ group is not a fallback; it is the same wall with a different name.
    header, so the fallback edge costs the primary route nothing.
 4. **`fallback-edges-check.sh` reads both sets.** `OPENCODE_GO_UNSUFFIXED` means "served by Go,
    named without the suffix"; `OPENCODE_GO_HOPPERS` means "hops into Go". Both make an edge legal; a
-   name in neither is still a FAIL, proved in both directions on fixtures.
+   name in neither is still a FAIL, proved in both directions on fixtures. The guard also reads the
+   reverse: a name in `OPENCODE_GO_HOPPERS` with no Go target (or with no route at all) is a FAIL,
+   and wrapped `fallbacks` entries are parsed rather than skipped (GUL-3102).
 
 ## Consequences
 
@@ -77,8 +79,8 @@ group is not a fallback; it is the same wall with a different name.
 - **The Go weekly cap is now the second wall in the same chain.** If both walls are up, the run
   fails — but that is a two-vendor outage, which ADR-068 accepts as the floor.
 - **The stamp is a model-name list, so it drifts.** Two sets in one hook is one more thing to keep
-  honest; the guard is the reason it cannot drift silently, and it fails the PR that adds a Go edge
-  without a stamp.
+  honest, and the guard now enforces both directions: the PR that adds a Go edge without a stamp
+  fails, and so does the PR that deletes the Go edge but leaves the stamp behind.
 - **Nothing here decides the money question.** Ollama credits, an upgrade, or moving Claude Code off
   the model stay the owner's calls.
 
@@ -103,9 +105,7 @@ group is not a fallback; it is the same wall with a different name.
 - **If the owner enables `glm-5.4-go`**, prefer that hop: the same model on the same subscription is
   a smaller quality step than a different family.
 - **If the entry names in `OPENCODE_GO_HOPPERS` ever stop pointing at a Go target**, delete the entry
-  and the stamp with it. The guard catches the dangerous direction today — an *unstamped* entry that
-  points at Go fails — but not this one: a hopper name whose edge was deleted or repointed still
-  passes, so the route keeps an unneeded stamp. Delete both by hand until the guard learns the
-  reverse check (follow-up filed from GUL-3097).
+  and the stamp together. `fallback-edges-check.sh` fails the PR that leaves the name behind, so this
+  is enforced rather than remembered (GUL-3102).
 - **If a local model with a 128k+ window appears on this hardware**, it beats every cloud hop here on
   both cost and wall-freedom.

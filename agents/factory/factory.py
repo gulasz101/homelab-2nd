@@ -123,7 +123,7 @@ def diff_touched(repo: str, sha: str) -> dict:
 
 
 # --------------------------------------------------------------------------
-# main's own work vs the stage's (GUL-1801)
+# the base branch's own work vs the stage's (GUL-1801)
 # --------------------------------------------------------------------------
 
 def _blob_at(repo: str, rev: str, path: str):
@@ -147,9 +147,11 @@ def _worktree_bytes(repo: str, path: str):
         return None
 
 
-def main_ref(repo: str) -> str:
-    """The commit that holds main's own work: `origin/main`, else a local `main`."""
-    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
+def base_ref(repo: str, base: str) -> str:
+    """The commit that holds the base's own work: `origin/<base>`, else a local `<base>`."""
+    if not base:
+        return ""
+    for ref in ("refs/remotes/origin/%s" % base, "refs/heads/%s" % base):
         proc = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet",
                                ref + "^{commit}"],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -158,31 +160,29 @@ def main_ref(repo: str) -> str:
     return ""
 
 
-def from_main(repo: str, red: str, path: str, base: str) -> bool:
-    """True when this path's change against `red` is main's work, not the stage's.
+def from_base(repo: str, red: str, path: str, base: str) -> bool:
+    """True when this path's change against `red` is the base's work, not the stage's.
 
-    GUL-1801: an update-branch merge brings main's commits into the work order's
+    GUL-1801: an update-branch merge brings the base's commits into the work order's
     branch, and every one of them used to be counted as a stage change. A merged
     test change can never match the red commit byte for byte, so the green stage
     failed on work nobody in the stage did (GUL-1598: six reasons, not one of them
-    the stage's). The comparison is status *and* content: main moved the path away
-    from `red`, and the worktree holds exactly what main holds.
+    the stage's). The comparison is status *and* content: the base moved the path away
+    from `red`, and the worktree holds exactly what the base holds.
     """
     if not base:
         return False
-    main_state = _blob_at(repo, base, path)
-    if main_state == _blob_at(repo, red, path):
-        return False  # main never touched this path: whatever changed it, the stage did
-    return _worktree_bytes(repo, path) == main_state
+    base_state = _blob_at(repo, base, path)
+    if base_state == _blob_at(repo, red, path):
+        return False  # the base never touched this path: whatever changed it, the stage did
+    return _worktree_bytes(repo, path) == base_state
 
 
 def stage_changes(repo: str, red: str, touched: dict, base: str = "") -> dict:
-    """`touched` minus the paths whose change came from main (GUL-1801)."""
-    if not base:
-        base = main_ref(repo)
+    """`touched` minus the paths whose change came from the base (GUL-1801)."""
     if not base:
         return touched
-    return {p: s for p, s in touched.items() if not from_main(repo, red, p, base)}
+    return {p: s for p, s in touched.items() if not from_base(repo, red, p, base)}
 
 
 # --------------------------------------------------------------------------
@@ -875,8 +875,8 @@ def merge_contains(repo: str, head, merge, live=None):
 
 def unlanded_reason(number, head, merge_sha) -> str:
     return ("PR #%s is merged in %s, but the work order's branch head %s is not in that "
-            "merge: land %s on main, then re-run (the round that commit carries never "
-            "reached main)" % (number, merge_sha or "?", head, head))
+            "merge: land %s on the base branch, then re-run (the round that commit carries "
+            "never reached it)" % (number, merge_sha or "?", head, head))
 
 
 # --------------------------------------------------------------------------
@@ -946,13 +946,13 @@ def cmd_check_green(args) -> int:
         return 2
     spec = load_spec(args.spec)
     touched = diff_touched(args.repo, args.red)
-    # GUL-1801: main's own commits reach this branch through an update-branch
+    # GUL-1801: the base branch's own commits reach this branch through an update-branch
     # merge, and they are not stage work. A path whose state here is exactly what
-    # main holds — and which main moved away from the red commit — is dropped
+    # the base holds — and which the base moved away from the red commit — is dropped
     # before the test-path comparison and the allowedPaths check. A path the stage
-    # really changed still fails, including a test path main changed and the stage
+    # really changed still fails, including a test path the base changed and the stage
     # changed again on top of it.
-    base = main_ref(args.repo)
+    base = base_ref(args.repo, spec["base"])
     stage_touched = stage_changes(args.repo, args.red, touched, base)
     dropped = sorted(set(touched) - set(stage_touched))
     reasons: list = []
