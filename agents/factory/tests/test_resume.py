@@ -18,6 +18,13 @@ this file pins down is the "resume" section of agents/factory/ENGINE.md:
           or a spec that fails lint; orders without a state file start as before
     AC-4  ENGINE.md documents the resume, and a stalled order's stall issue and
           unblock note tell the owner how to resume it
+    AC-5  a stalled order carrying an expired `stale_target` card (Paperclip keeps
+          `resolvedByAgentId` and repoints the target at the new revision) plus a
+          human accept on that revision resumes, with one resume comment (GUL-3022)
+    AC-6  an agent-accepted card on the new revision still blocks the resume, even
+          when a person accepted the same revision, and nothing is commented
+    AC-7  ENGINE.md's resume gate row names the expired card and no longer says a
+          stale card is passed over in silence
 
 The names these cases assert are the resume's observable contract, so the engine and
 ENGINE.md must use them:
@@ -743,6 +750,139 @@ class ResumeDocs(ResumeCase):
         action = patches[-1][2]["unblockDescriptor"].get("action") or ""
         self.assert_resume_hint(action, "the unblock note")
         self.assertLessEqual(len(action), 500, "the action stays under 500 characters")
+
+
+# --------------------------------------------------------------------------
+# AC-5/AC-6: the card set GUL-2984 carried
+# --------------------------------------------------------------------------
+
+def expired_card_set(case, wid):
+    """The exact cards GUL-2984 carried on spec revision `NEW_REV`.
+
+    Paperclip expires a pending card when the `spec` document moves: it writes
+    `status: expired`, `result.outcome: stale_target`, keeps the agent whose run
+    touched it in `resolvedByAgentId`, and rewrites the card's target at the new
+    revision. The owner then accepts that revision in a second card.
+    """
+    case.card(wid, NEW_REV, outcome="stale_target", user=None, agent="a-some-agent",
+              key="spec-gate:%s:%s" % (wid, OLD_REV))
+    case.card(wid, NEW_REV)
+
+
+class ResumePastExpiredCard(ResumeCase):
+    """AC-5: an expired card must not hide the owner's accept (GUL-2984)."""
+
+    def test_01_the_owners_accept_resumes_past_the_expired_card(self):
+        body = needs_script("tests/new-ac.sh")
+        wid = self.in_review(641, "Expired card after an accept", body, rev=NEW_REV,
+                            card=False)
+        expired_card_set(self, wid)
+        branch = "gul-641-expired-card"
+        worktree = self.make_worktree(branch)
+        self.write_state(641, "Expired card after an accept", body, branch=branch,
+                         worktree=worktree, base_sha=self.main_sha())
+        rc, out = self.tick()
+        self.assertEqual(rc, 0, (out, self.last_err))
+        st = self.load("GUL-641")
+        self.assertEqual(st["specRevisionId"], NEW_REV,
+                         "the owner's accept resumes the order past the expired card: "
+                         "resumes=%r stallReason=%r"
+                         % (st.get("resumes"), st.get("stallReason")))
+        self.assertNotEqual(st["phase"], "stalled",
+                            "the order is back in flight: %r" % (st.get("phase"),))
+        self.assertIn(st["phase"], ("queued", "red", "librarian"),
+                      "the resume puts the order back in flight: %r" % (st.get("phase"),))
+        resumes = st.get("resumes") or []
+        self.assertEqual(len(resumes), 1,
+                         "the resume is recorded once: %r" % (resumes,))
+        self.assertEqual(resumes[0].get("fromRevision"), OLD_REV)
+        self.assertEqual(resumes[0].get("toRevision"), NEW_REV)
+        self.assertEqual(len(self.resume_comments(wid)), 1,
+                         "exactly one resume comment on the work order: %r"
+                         % (self.comments_on(wid),))
+        self.assertEqual(FAKE.by_ident("GUL-641")["status"], "todo",
+                         "the work order goes back to `todo`")
+
+
+class ResumeAgentAcceptedStillRefuses(ResumeCase):
+    """AC-6: an agent's accept still gates the spec, silently.
+
+    The gate this class protects is "nothing resumes". A class that only asserts
+    that would pass on the unfixed tree too, where the expired card hides the
+    accept as well, so the fixture also carries a control order with the expired
+    card alone: it must resume, which is what tells an expired card apart from a
+    card an agent accepted.
+    """
+
+    def test_01_an_agent_accept_still_blocks_the_resume(self):
+        body = needs_script("tests/new-ac.sh")
+        # control: the same expired card, no agent accept -> the resume happens
+        control = self.in_review(651, "Expired card control", body, rev=NEW_REV, card=False)
+        expired_card_set(self, control)
+        branch = "gul-651-expired-control"
+        self.write_state(651, "Expired card control", body, branch=branch,
+                         worktree=self.make_worktree(branch), base_sha=self.main_sha())
+        # the gate: an agent accepted the same new revision, next to the human accept
+        blocked = self.in_review(652, "Agent accepted next to the owner", body, rev=NEW_REV,
+                                card=False)
+        expired_card_set(self, blocked)
+        self.card(blocked, NEW_REV, user=None, agent="a-some-agent",
+                  key="spec-gate:%s:agent" % blocked)
+        branch = "gul-652-agent-accepted"
+        self.write_state(652, "Agent accepted next to the owner", body, branch=branch,
+                         worktree=self.make_worktree(branch), base_sha=self.main_sha())
+
+        rc, out = self.tick()
+        self.assertEqual(rc, 0, (out, self.last_err))
+
+        control_st = self.load("GUL-651")
+        self.assertEqual(control_st["specRevisionId"], NEW_REV,
+                         "an expired card alone does not block the owner's accept: "
+                         "resumes=%r stallReason=%r"
+                         % (control_st.get("resumes"), control_st.get("stallReason")))
+
+        st = self.load("GUL-652")
+        self.assertEqual(st["specRevisionId"], OLD_REV,
+                         "a revision an agent accepted does not resume: %r"
+                         % (st.get("resumes"),))
+        self.assertFalse(st.get("resumes"),
+                         "no resume is recorded: %r" % (st.get("resumes"),))
+        self.assertFalse(self.resume_comments(blocked),
+                         "no resume comment: %r" % (self.comments_on(blocked),))
+        self.assertEqual(self.comments_on(blocked), [],
+                         "an agent-accepted revision is passed over in silence: %r"
+                         % (self.comments_on(blocked),))
+
+
+# --------------------------------------------------------------------------
+# AC-7: the docs name the expired card
+# --------------------------------------------------------------------------
+
+class ResumeExpiredDocs(ResumeCase):
+    """AC-7: ENGINE.md's resume gate row names the expired card."""
+
+    def resume_section(self):
+        with open(ENGINE_MD, encoding="utf-8") as fh:
+            text = fh.read()
+        heading = re.search(r"^#{2,3}[^\n]*\bresum\w*[^\n]*$", text, re.I | re.M)
+        self.assertTrue(heading, "ENGINE.md needs a resume section: %r" % (text[-600:],))
+        body = text[heading.end():]
+        nxt = re.search(r"^#{1,3}\s", body, re.M)
+        return body[:nxt.start()] if nxt else body
+
+    def test_01_the_gate_row_names_the_expired_card(self):
+        section = self.resume_section()
+        rows = [ln for ln in section.splitlines() if re.match(r"^\|\s*gate\s*\|", ln)]
+        self.assertEqual(len(rows), 1,
+                         "the resume section needs exactly one `| gate |` row: %r"
+                         % (section[:800],))
+        row = rows[0]
+        self.assertIn("expired", row.lower(),
+                      "the gate row names the expired card: %r" % (row,))
+        self.assertNotIn("a stale card, or a revision an agent accepted, is passed over "
+                         "in silence", section.lower(),
+                         "the resume section must not promise silence for a stale card or "
+                         "an agent-accepted revision: %r" % (section[:1200],))
 
 
 if __name__ == "__main__":
