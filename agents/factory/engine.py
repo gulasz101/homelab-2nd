@@ -2642,7 +2642,7 @@ class Engine:
         cards = spec_gate_cards(self.api.interactions(wid))
         if not spec_gate_accepted(cards, rev):
             return None, ""  # no human accept on this revision: silent, as today
-        if [it for it in cards if spec_gate_targets(it, rev) and it.get("resolvedByAgentId")]:
+        if [it for it in cards if spec_gate_targets(it, rev) and spec_gate_agent_accepted(it)]:
             return None, ""  # an agent may not gate the spec: a person has to accept it again
         done = len(st.get("resumes") or [])
         limit = int(self.cfg.get("maxResumes", 2))
@@ -3041,6 +3041,17 @@ def spec_gate_human_accepted(it: dict) -> bool:
     result = it.get("result") or {}
     return (result.get("outcome") == "accepted" and bool(it.get("resolvedByUserId"))
             and not it.get("resolvedByAgentId"))
+
+
+def spec_gate_agent_accepted(it: dict) -> bool:
+    """True when an agent accepted the card (blocks resume even beside a human accept).
+
+    An expired card (`status: expired`, `result.outcome: stale_target`) keeps
+    `resolvedByAgentId` and has its target rewritten to the new revision, so
+    `resolvedByAgentId` alone is not an agent accept (GUL-3022).
+    """
+    result = it.get("result") or {}
+    return result.get("outcome") == "accepted" and bool(it.get("resolvedByAgentId"))
 
 
 def spec_gate_accepted(interactions: list, revision_id: str):
