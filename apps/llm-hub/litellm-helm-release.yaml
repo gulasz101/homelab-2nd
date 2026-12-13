@@ -329,6 +329,18 @@ spec:
           model: openai/glm-5.4
           api_base: https://ollama.com/v1
           api_key: os.environ/OLLAMA_API_KEY
+          # GUL-3102 (2026-12-11): the route carried Claude Code and the
+          # Reviewer agent and declared NO timeouts, so a hung ollama.com call
+          # sat on LiteLLM's 6000 s default and the GUL-3089 fallback to
+          # deepseek-v4.1-flash-go could never fire - the same trap the
+          # neighbouring Ollama and Go routes record for GUL-97 / ADR-046.
+          # The pair matches `deepseek-v4.1-flash-go`: 600 s total (a 50-100k
+          # token agentic turn is slow), 120 s to first token. `num_retries: 0`
+          # is what the GUL-3089 ADR describes and the route did not set: a
+          # walled call is one hop, never a ladder (GUL-1045).
+          stream_timeout: 120
+          timeout: 600
+          num_retries: 0
       - model_name: iceman-contributor-free-go
         litellm_params:
           model: openai/iceman-contributor-free
