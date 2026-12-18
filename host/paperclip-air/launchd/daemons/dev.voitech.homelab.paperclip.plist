@@ -49,8 +49,10 @@
 		<string>en_GB.UTF-8</string>
 	</dict>
 
+	<!-- Interactive avoids macOS Background QoS (E-core pinning + I/O throttling)
+	     while Paperclip serves the web UI and flushes durable runner checkpoints. -->
 	<key>ProcessType</key>
-	<string>Background</string>
+	<string>Interactive</string>
 	<key>StandardOutPath</key>
 	<string>/Users/paperclip/Library/Logs/homelab/paperclip.log</string>
 	<key>StandardErrorPath</key>
