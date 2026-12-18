@@ -81,6 +81,16 @@ rest streamed, and **MFlashKV** — KV cells on NVMe with a hot pool in RAM.
   README's benchmarks are on an M4 Pro.
 - `-nothink` and `hindsight-consolidation-local` keep `max_input_tokens: 65536` for now: no
   consumer needs more, and a bigger number there would invite 400k-token consolidation prompts.
+- **Host-side consumers reach this engine through LiteLLM on the LAN NodePort, never the cluster
+  Service name and never the public hostname.** Paperclip's server runs on this Mac, not in k3s (only
+  its CNPG database is), so `litellm.llm-hub.svc.cluster.local` is NXDOMAIN there and every agent run
+  died at DNS in ~40 s with `ACP agent reported a terminal service failure` — five times, at zero
+  input and zero output tokens, before anyone checked where the process runs. With
+  `baseUrl: http://192.168.1.179:30400/v1` (`litellm-lan`) the same work ran 50.7 minutes over
+  **92 calls / 8 010 512 prompt tokens, peak prompt 230 848**, all of it booked in LiteLLM, no `524`.
+  The public hostname is not an option for agent work either: Cloudflare's 100 s origin timeout
+  returns `524` for any cold prefill past ~40–45k tokens, streaming or not (measured: the 76k prompt
+  that died at 125.3 s over the edge completed in 160.7 s over the LAN).
 
 ## Alternatives
 
@@ -102,3 +112,5 @@ rest streamed, and **MFlashKV** — KV cells on NVMe with a hot pool in RAM.
 - The `metal-v0.1.0` batching bug resurfaces under a non-t1 mode.
 - A Homebrew `llama.cpp` lands with real KV-tiering or a much larger practical window: the two
   engines can be compared on the same needle test rather than on vibes.
+- Paperclip's runner moves into the cluster: the Service DNS name becomes correct again and the
+  NodePort rule above can be dropped.
